@@ -16,15 +16,23 @@ router.post('/test-token', (req, res) => {
 });
 
 router.post('/jwt', (req, res) => {
-  const user = req.body;
-  const token = jwt.sign(user, process.env.DB_ACCESS_SECRET_TOKEN, { expiresIn: '1h' });
-  
-  res.cookie('token', token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
-    maxAge: 60 * 60 * 1000 // 1 hour
-  }).json({ success: true });
+    try {
+        const user = req.body;
+        if (!process.env.DB_ACCESS_SECRET_TOKEN) {
+            throw new Error('JWT secret not configured');
+        }
+        const token = jwt.sign(user, process.env.DB_ACCESS_SECRET_TOKEN, { expiresIn: '1h' });
+        
+        res.cookie('token', token, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'strict',
+            maxAge: 60 * 60 * 1000
+        }).json({ success: true });
+    } catch (error) {
+        console.error('JWT creation error:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
 });
 
 router.post('/logout', (req, res) => {
