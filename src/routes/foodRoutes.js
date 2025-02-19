@@ -4,6 +4,7 @@ const { collections, withDatabase } = require('../config/database');
 const foodController = require('../controllers/foodController');
 const verifyToken = require('../middleware/verifyToken');
 const { ObjectId } = require('mongodb');
+const logger = require('../utils/logger');
 
 // GET routes
 router.get('/foodCount', async (req, res) => {
@@ -54,20 +55,36 @@ router.get('/foods/user/:email', verifyToken, async (req, res) => {
     }
 });
 
+router.get('/purchaseFood', async (req, res) => {
+    try {
+        const orders = await collections.orders.find().toArray();
+        logger.info(`Found ${orders.length} orders`);
+        res.json(orders);
+    } catch (error) {
+        logger.error('Error fetching purchase orders:', error);
+        res.status(500).json({ error: 'Failed to fetch purchase orders', details: error.message });
+    }
+});
+
 router.get('/orders/user/:email', verifyToken, async (req, res) => {
     try {
         const { email } = req.params;
+        if (!email) {
+            return res.status(400).json({ error: "Email is required" });
+        }
+
         if (req.user.email !== email) {
             return res.status(403).json({ error: "Unauthorized access" });
         }
         
-        const orders = await withDatabase(async () => {
-            return await collections.orders
-                .find({ userEmail: email })
-                .toArray();
-        });
+        const orders = await collections.orders.find({ 
+            userEmail: email 
+        }).toArray();
+
+        logger.info(`Found ${orders.length} orders for user ${email}`);
         res.json(orders);
     } catch (error) {
+        logger.error(`Error fetching orders for ${req.params.email}:`, error);
         res.status(500).json({ error: "Error fetching orders" });
     }
 });
@@ -75,18 +92,6 @@ router.get('/orders/user/:email', verifyToken, async (req, res) => {
 router.get('/topSellingFoods', foodController.getTopSellingFoods);
 router.get('/:id', foodController.getFoodById);
 router.get('/', foodController.getFoods);
-
-router.get('/purchaseFood', async (req, res) => {
-    try {
-        const orders = await withDatabase(async () => {
-            return await collections.orders.find().toArray();
-        });
-        res.json(orders);
-    } catch (error) {
-        console.error('Error fetching purchase orders:', error);
-        res.status(500).json({ error: 'Failed to fetch purchase orders' });
-    }
-});
 
 // POST routes
 router.post('/addFood', verifyToken, foodController.addFood);
