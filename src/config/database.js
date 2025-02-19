@@ -51,36 +51,18 @@ async function connectToDatabase() {
             maxPoolSize: 50,
             minPoolSize: 10,
             retryWrites: true,
-            ssl: true,
+            // Remove ssl option if connecting to local MongoDB
+            // ssl: true,
         });
 
-        // Set up connection monitoring
-        client.on('close', () => {
-            logger.warn('Database connection closed unexpectedly');
-            attemptReconnection();
-        });
-
-        client.on('timeout', () => {
-            logger.warn('Database connection timed out');
-            attemptReconnection();
-        });
-
-        client.on('error', (error) => {
-            logger.error('Database connection error:', error);
-            attemptReconnection();
-        });
+        // Test the connection
+        await client.db().command({ ping: 1 });
 
         db = client.db('timskitchen');
         await initializeCollections(db);
         logger.success('Successfully connected to MongoDB');
     } catch (error) {
-        if (error.name === 'MongoServerSelectionError') {
-            logger.error('Could not connect to MongoDB Atlas. Please check:');
-            logger.error('1. Your internet connection');
-            logger.error('2. Your IP address is whitelisted in MongoDB Atlas');
-            logger.error('3. Your connection string is correct');
-            logger.error('4. Your username and password are correct');
-        }
+        logger.error('MongoDB connection error:', error);
         throw error;
     }
 }
@@ -96,28 +78,35 @@ async function closeDatabase() {
 }
 
 function isConnected() {
-    return client !== null && client.isConnected() && 
-           db !== null && collections.foods !== null && collections.orders !== null;
+    try {
+        // Modern way to check MongoDB connection
+        return client !== null && 
+               client.topology && 
+               client.topology.isConnected() && 
+               db !== null && 
+               collections.foods !== null && 
+               collections.orders !== null;
+    } catch (error) {
+        logger.error('Error checking connection status:', error);
+        return false;
+    }
 }
 
 // Wrapper function for database operations
 async function withDatabase(operation) {
     try {
-        if (!isConnected()) {
+        if (!client || !db) {
             await connectToDatabase();
         }
         return await operation();
     } catch (error) {
         if (error.name === 'MongoNetworkError' || 
+            error.message.includes('topology') || 
             error.message.includes('connection') || 
             error.message.includes('timeout')) {
-            await attemptReconnection();
-            try {
-                return await operation();
-            } catch (retryError) {
-                logger.error('Operation failed after reconnection:', retryError);
-                throw retryError;
-            }
+            logger.warn('Database connection issue detected, attempting reconnection...');
+            await reconnectAttempts();
+            return await operation();
         }
         throw error;
     }
