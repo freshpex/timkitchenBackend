@@ -18,15 +18,25 @@ const getFoods = async (req, res) => {
 
 const getFoodById = async (req, res) => {
   try {
-    const food = await collections.foods().findOne({
-      _id: new ObjectId(req.params.id)
-    });
-    if (!food) {
-      return res.status(404).json({ message: "Food not found" });
+    const { id } = req.params;
+    
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({ error: "Invalid food ID format" });
     }
+
+    const food = await collections.foods.findOne({
+      _id: new ObjectId(id)
+    });
+
+    if (!food) {
+      return res.status(404).json({ error: "Food not found" });
+    }
+
+    logger.info(`Found food with ID: ${id}`);
     res.json(food);
   } catch (error) {
-    res.status(500).json({ error: "Error fetching food" });
+    logger.error('Error fetching food by ID:', error);
+    res.status(500).json({ error: "Error fetching food details" });
   }
 };
 
