@@ -45,11 +45,13 @@ async function connectToDatabase() {
 
         logger.info('Connecting to database...');
         client = await MongoClient.connect(process.env.MONGODB_URI, {
-            serverSelectionTimeoutMS: 5000,
-            connectTimeoutMS: 10000,
+            serverSelectionTimeoutMS: 30000,
+            connectTimeoutMS: 30000,
             socketTimeoutMS: 45000,
             maxPoolSize: 50,
             minPoolSize: 10,
+            retryWrites: true,
+            ssl: true,
         });
 
         // Set up connection monitoring
@@ -72,7 +74,13 @@ async function connectToDatabase() {
         await initializeCollections(db);
         logger.success('Successfully connected to MongoDB');
     } catch (error) {
-        logger.error('MongoDB connection error:', error);
+        if (error.name === 'MongoServerSelectionError') {
+            logger.error('Could not connect to MongoDB Atlas. Please check:');
+            logger.error('1. Your internet connection');
+            logger.error('2. Your IP address is whitelisted in MongoDB Atlas');
+            logger.error('3. Your connection string is correct');
+            logger.error('4. Your username and password are correct');
+        }
         throw error;
     }
 }
