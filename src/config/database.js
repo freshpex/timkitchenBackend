@@ -1,4 +1,5 @@
 const { MongoClient } = require('mongodb');
+const logger = require('../utils/logger');
 
 let client = null;
 let db = null;
@@ -20,18 +21,18 @@ async function initializeCollections(database) {
 
 async function attemptReconnection() {
     if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-        console.error('Max reconnection attempts reached. Please check your database connection.');
+        logger.error('Max reconnection attempts reached. Please check your database connection.');
         throw new Error('Failed to reconnect to database after multiple attempts');
     }
 
     try {
         reconnectAttempts++;
-        console.log(`Attempting to reconnect... (Attempt ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`);
+        logger.info(`Attempting to reconnect... (Attempt ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`);
         await connectToDatabase();
         reconnectAttempts = 0;
-        console.log('Successfully reconnected to database');
+        logger.success('Successfully reconnected to database');
     } catch (error) {
-        console.error(`Reconnection attempt ${reconnectAttempts} failed:`, error.message);
+        logger.error(`Reconnection attempt ${reconnectAttempts} failed:`, error.message);
         setTimeout(attemptReconnection, RECONNECT_INTERVAL);
     }
 }
@@ -42,6 +43,7 @@ async function connectToDatabase() {
             throw new Error('MONGODB_URI is not defined in environment variables');
         }
 
+        logger.info('Connecting to database...');
         client = await MongoClient.connect(process.env.MONGODB_URI, {
             serverSelectionTimeoutMS: 5000,
             connectTimeoutMS: 10000,
@@ -52,25 +54,25 @@ async function connectToDatabase() {
 
         // Set up connection monitoring
         client.on('close', () => {
-            console.warn('Database connection closed unexpectedly');
+            logger.warn('Database connection closed unexpectedly');
             attemptReconnection();
         });
 
         client.on('timeout', () => {
-            console.warn('Database connection timed out');
+            logger.warn('Database connection timed out');
             attemptReconnection();
         });
 
         client.on('error', (error) => {
-            console.error('Database connection error:', error);
+            logger.error('Database connection error:', error);
             attemptReconnection();
         });
 
         db = client.db('timskitchen');
         await initializeCollections(db);
-        console.log('Successfully connected to MongoDB');
+        logger.success('Successfully connected to MongoDB');
     } catch (error) {
-        console.error('MongoDB connection error:', error);
+        logger.error('MongoDB connection error:', error);
         throw error;
     }
 }
@@ -105,7 +107,7 @@ async function withDatabase(operation) {
             try {
                 return await operation();
             } catch (retryError) {
-                console.error('Operation failed after reconnection:', retryError);
+                logger.error('Operation failed after reconnection:', retryError);
                 throw retryError;
             }
         }

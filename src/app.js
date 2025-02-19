@@ -3,10 +3,13 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const foodRoutes = require('./routes/foodRoutes');
 const authRoutes = require('./routes/authRoutes');
+const requestLogger = require('./middleware/requestLogger');
+const logger = require('./utils/logger');
 
 const app = express();
 
 // Middleware
+app.use(requestLogger);
 app.use(express.json());
 app.use(cors({
   origin: 'http://localhost:5173',
@@ -25,7 +28,7 @@ app.get('/', (req, res) => {
 
 // Error handling middleware
 app.use((err, req, res, next) => {
-  console.error(err.stack);
+  logger.error('Server Error:', err);
   res.status(500).json({ 
     success: false, 
     message: err.message || 'Something went wrong!' 
@@ -34,6 +37,7 @@ app.use((err, req, res, next) => {
 
 // 404 handler
 app.use((req, res) => {
+  logger.warn(`Route not found: ${req.originalUrl}`);
   res.status(404).json({
     success: false,
     message: 'Route not found'
