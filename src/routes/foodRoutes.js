@@ -37,6 +37,38 @@ router.get('/foods', async (req, res) => {
     }
 });
 
+router.get('/foods/user/:email', verifyToken, async (req, res) => {
+    try {
+        const { email } = req.params;
+        if (req.user.email !== email) {
+            return res.status(403).json({ error: "Unauthorized access" });
+        }
+        
+        const foods = await collections.foods()
+            .find({ email: email })
+            .toArray();
+        res.json(foods);
+    } catch (error) {
+        res.status(500).json({ error: "Error fetching user foods" });
+    }
+});
+
+router.get('/orders/user/:email', verifyToken, async (req, res) => {
+    try {
+        const { email } = req.params;
+        if (req.user.email !== email) {
+            return res.status(403).json({ error: "Unauthorized access" });
+        }
+        
+        const orders = await collections.orders()
+            .find({ userEmail: email })
+            .toArray();
+        res.json(orders);
+    } catch (error) {
+        res.status(500).json({ error: "Error fetching orders" });
+    }
+});
+
 router.get('/topSellingFoods', foodController.getTopSellingFoods);
 router.get('/:id', foodController.getFoodById);
 router.get('/', foodController.getFoods);
@@ -44,7 +76,27 @@ router.get('/', foodController.getFoods);
 // POST routes
 router.post('/addFood', verifyToken, foodController.addFood);
 
+router.post('/foods', verifyToken, async (req, res) => {
+    // ...existing addFood logic...
+});
+
 // PUT routes
 router.put('/update/:id', verifyToken, foodController.updateFood);
+
+// DELETE routes
+router.delete('/orders/:id', verifyToken, async (req, res) => {
+    try {
+        const result = await collections.orders()
+            .deleteOne({ _id: new ObjectId(req.params.id) });
+        
+        if (result.deletedCount === 0) {
+            return res.status(404).json({ error: "Order not found" });
+        }
+        
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: "Error deleting order" });
+    }
+});
 
 module.exports = router;
