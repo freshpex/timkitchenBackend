@@ -1,31 +1,122 @@
-const { MongoClient, ServerApiVersion } = require('mongodb');
+const { MongoClient } = require('mongodb');
 
-const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.uamkr.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0`;
-
-const client = new MongoClient(uri, {
-  serverApi: {
-    version: ServerApiVersion.v1,
-    strict: true,
-    deprecationErrors: true,
-  }
-});
-
-const connectDB = async () => {
-  try {
-    await client.connect();
-    console.log("Connected to MongoDB!");
-    return client;
-  } catch (error) {
-    console.error("MongoDB connection error:", error);
-    process.exit(1);
-  }
+let client = null;
+let db = null;
+const collections = {
+    foods: null,
+    orders: null
 };
 
+let reconnectAttempts = 0;
+const MAX_RECONNECT_ATTEMPTS = 5;
+const RECONNECT_INTERVAL = 5000;
+
+async function initializeCollections(database) {
+    collections.foods = database.collection('foods');
+    collections.orders = database.collection('orders');
+    await database.command({ collStats: 'foods' });
+    await database.command({ collStats: 'orders' });
+}
+
+async function attemptReconnection() {
+    if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+        console.error('Max reconnection attempts reached. Please check your database connection.');
+        throw new Error('Failed to reconnect to database after multiple attempts');
+    }
+
+    try {
+        reconnectAttempts++;
+        console.log(`Attempting to reconnect... (Attempt ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`);
+        await connectToDatabase();
+        reconnectAttempts = 0;
+        console.log('Successfully reconnected to database');
+    } catch (error) {
+        console.error(`Reconnection attempt ${reconnectAttempts} failed:`, error.message);
+        setTimeout(attemptReconnection, RECONNECT_INTERVAL);
+    }
+}
+
+async function connectToDatabase() {
+    try {
+        if (!process.env.MONGODB_URI) {
+            throw new Error('MONGODB_URI is not defined in environment variables');
+        }
+
+        client = await MongoClient.connect(process.env.MONGODB_URI, {
+            serverSelectionTimeoutMS: 5000,
+            connectTimeoutMS: 10000,
+            socketTimeoutMS: 45000,
+            maxPoolSize: 50,
+            minPoolSize: 10,
+        });
+
+        // Set up connection monitoring
+        client.on('close', () => {
+            console.warn('Database connection closed unexpectedly');
+            attemptReconnection();
+        });
+
+        client.on('timeout', () => {
+            console.warn('Database connection timed out');
+            attemptReconnection();
+        });
+
+        client.on('error', (error) => {
+            console.error('Database connection error:', error);
+            attemptReconnection();
+        });
+
+        db = client.db('timskitchen');
+        await initializeCollections(db);
+        console.log('Successfully connected to MongoDB');
+    } catch (error) {
+        console.error('MongoDB connection error:', error);
+        throw error;
+    }
+}
+
+async function closeDatabase() {
+    if (client) {
+        await client.close();
+        client = null;
+        db = null;
+        collections.foods = null;
+        collections.orders = null;
+    }
+}
+
+function isConnected() {
+    return client !== null && client.isConnected() && 
+           db !== null && collections.foods !== null && collections.orders !== null;
+}
+
+// Wrapper function for database operations
+async function withDatabase(operation) {
+    try {
+        if (!isConnected()) {
+            await connectToDatabase();
+        }
+        return await operation();
+    } catch (error) {
+        if (error.name === 'MongoNetworkError' || 
+            error.message.includes('connection') || 
+            error.message.includes('timeout')) {
+            await attemptReconnection();
+            try {
+                return await operation();
+            } catch (retryError) {
+                console.error('Operation failed after reconnection:', retryError);
+                throw retryError;
+            }
+        }
+        throw error;
+    }
+}
+
 module.exports = {
-  connectDB,
-  client,
-  collections: {
-    foods: () => client.db("foodsDB").collection("foods"),
-    purchases: () => client.db("purchaseDB").collection("purchase")
-  }
+    collections,
+    connectToDatabase,
+    closeDatabase,
+    isConnected,
+    withDatabase
 };

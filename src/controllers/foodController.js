@@ -5,7 +5,7 @@ const getFoods = async (req, res) => {
   try {
     const page = parseInt(req.query.page);
     const size = parseInt(req.query.size);
-    const foods = await collections.foods()
+    const foods = await collections.foods
       .find()
       .skip(page * size)
       .limit(size)

@@ -1,16 +1,16 @@
 const express = require('express');
 const router = express.Router();
-const { collections } = require('../config/database');
+const { collections, withDatabase } = require('../config/database');
 const foodController = require('../controllers/foodController');
 const verifyToken = require('../middleware/verifyToken');
+const { ObjectId } = require('mongodb');
 
 // GET routes
 router.get('/foodCount', async (req, res) => {
     try {
-        if (!collections.foods) {
-            return res.status(500).json({ count: 0, error: 'Database not initialized' });
-        }
-        const count = await collections.foods().countDocuments();
+        const count = await withDatabase(async () => {
+            return await collections.foods.countDocuments();
+        });
         res.json({ count });
     } catch (error) {
         console.error('Error getting food count:', error);
@@ -20,16 +20,15 @@ router.get('/foodCount', async (req, res) => {
 
 router.get('/foods', async (req, res) => {
     try {
-        if (!collections.foods) {
-            return res.status(500).json([]);
-        }
-        const page = parseInt(req.query.page) || 0;
-        const size = parseInt(req.query.size) || 9;
-        const foods = await collections.foods()
-            .find()
-            .skip(page * size)
-            .limit(size)
-            .toArray();
+        const foods = await withDatabase(async () => {
+            const page = parseInt(req.query.page) || 0;
+            const size = parseInt(req.query.size) || 9;
+            return await collections.foods
+                .find()
+                .skip(page * size)
+                .limit(size)
+                .toArray();
+        });
         res.json(foods);
     } catch (error) {
         console.error('Error fetching foods:', error);
@@ -44,9 +43,11 @@ router.get('/foods/user/:email', verifyToken, async (req, res) => {
             return res.status(403).json({ error: "Unauthorized access" });
         }
         
-        const foods = await collections.foods()
-            .find({ email: email })
-            .toArray();
+        const foods = await withDatabase(async () => {
+            return await collections.foods
+                .find({ email: email })
+                .toArray();
+        });
         res.json(foods);
     } catch (error) {
         res.status(500).json({ error: "Error fetching user foods" });
@@ -60,9 +61,11 @@ router.get('/orders/user/:email', verifyToken, async (req, res) => {
             return res.status(403).json({ error: "Unauthorized access" });
         }
         
-        const orders = await collections.orders()
-            .find({ userEmail: email })
-            .toArray();
+        const orders = await withDatabase(async () => {
+            return await collections.orders
+                .find({ userEmail: email })
+                .toArray();
+        });
         res.json(orders);
     } catch (error) {
         res.status(500).json({ error: "Error fetching orders" });
@@ -73,11 +76,72 @@ router.get('/topSellingFoods', foodController.getTopSellingFoods);
 router.get('/:id', foodController.getFoodById);
 router.get('/', foodController.getFoods);
 
+router.get('/purchaseFood', async (req, res) => {
+    try {
+        const orders = await withDatabase(async () => {
+            return await collections.orders.find().toArray();
+        });
+        res.json(orders);
+    } catch (error) {
+        console.error('Error fetching purchase orders:', error);
+        res.status(500).json({ error: 'Failed to fetch purchase orders' });
+    }
+});
+
 // POST routes
 router.post('/addFood', verifyToken, foodController.addFood);
 
 router.post('/foods', verifyToken, async (req, res) => {
-    // ...existing addFood logic...
+    try {
+        const foodItem = {
+            ...req.body,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            orderCount: 0
+        };
+
+        // Validate required fields
+        const requiredFields = ['foodName', 'foodPrice', 'foodCategory', 'foodOrigin', 'foodImage'];
+        const missingFields = requiredFields.filter(field => !foodItem[field]);
+        
+        if (missingFields.length > 0) {
+            return res.status(400).json({
+                success: false,
+                error: `Missing required fields: ${missingFields.join(', ')}`
+            });
+        }
+
+        // Validate user email matches token
+        if (req.user.email !== foodItem.email) {
+            return res.status(403).json({
+                success: false,
+                error: 'Unauthorized: Email mismatch'
+            });
+        }
+
+        const result = await withDatabase(async () => {
+            return await collections.foods.insertOne(foodItem);
+        });
+        
+        if (result.insertedId) {
+            res.status(201).json({
+                success: true,
+                insertedId: result.insertedId,
+                message: 'Food item added successfully'
+            });
+        } else {
+            res.status(400).json({
+                success: false,
+                error: 'Failed to add food item'
+            });
+        }
+    } catch (error) {
+        console.error('Error adding food:', error);
+        res.status(500).json({
+            success: false,
+            error: 'Internal server error while adding food'
+        });
+    }
 });
 
 // PUT routes
@@ -86,16 +150,24 @@ router.put('/update/:id', verifyToken, foodController.updateFood);
 // DELETE routes
 router.delete('/orders/:id', verifyToken, async (req, res) => {
     try {
-        const result = await collections.orders()
-            .deleteOne({ _id: new ObjectId(req.params.id) });
-        
-        if (result.deletedCount === 0) {
-            return res.status(404).json({ error: "Order not found" });
+        if (!ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ error: 'Invalid order ID' });
         }
-        
+
+        const result = await withDatabase(async () => {
+            return await collections.orders.deleteOne({
+                _id: new ObjectId(req.params.id)
+            });
+        });
+
+        if (result.deletedCount === 0) {
+            return res.status(404).json({ error: 'Order not found' });
+        }
+
         res.json({ success: true });
     } catch (error) {
-        res.status(500).json({ error: "Error deleting order" });
+        console.error('Error deleting order:', error);
+        res.status(500).json({ error: 'Failed to delete order' });
     }
 });
 
