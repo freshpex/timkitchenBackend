@@ -15,8 +15,8 @@ app.use(cors({
 app.use(cookieParser());
 
 // Routes
-app.use('/api/foods', foodRoutes);
 app.use('/api', authRoutes);
+app.use('/api', foodRoutes);
 
 // Base route
 app.get('/', (req, res) => {
@@ -26,7 +26,18 @@ app.get('/', (req, res) => {
 // Error handling middleware
 app.use((err, req, res, next) => {
   console.error(err.stack);
-  res.status(500).json({ message: 'Something went wrong!' });
+  res.status(500).json({ 
+    success: false, 
+    message: err.message || 'Something went wrong!' 
+  });
+});
+
+// 404 handler
+app.use((req, res) => {
+  res.status(404).json({
+    success: false,
+    message: 'Route not found'
+  });
 });
 
 module.exports = app;
