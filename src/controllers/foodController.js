@@ -32,10 +32,27 @@ const getFoodById = async (req, res) => {
 
 const addFood = async (req, res) => {
   try {
-    const result = await collections.foods().insertOne(req.body);
-    res.status(201).json(result);
+    const foodItem = req.body;
+    
+    // Add validation if needed
+    if (!foodItem.foodName || !foodItem.foodPrice) {
+      return res.status(400).json({ error: "Missing required fields" });
+    }
+
+    const result = await collections.foods().insertOne(foodItem);
+    
+    if (result.insertedId) {
+      res.status(201).json({
+        success: true,
+        insertedId: result.insertedId,
+        message: "Food added successfully"
+      });
+    } else {
+      res.status(400).json({ error: "Failed to add food" });
+    }
   } catch (error) {
-    res.status(500).json({ error: "Error adding food" });
+    console.error('Error in addFood:', error);
+    res.status(500).json({ error: "Internal server error while adding food" });
   }
 };
 
@@ -52,9 +69,33 @@ const updateFood = async (req, res) => {
   }
 };
 
+const getTopSellingFoods = async (req, res) => {
+  try {
+    const topFoods = await collections.foods()
+      .find()
+      .sort({ orderCount: -1 })
+      .limit(6)
+      .toArray();
+    res.json(topFoods);
+  } catch (error) {
+    res.status(500).json({ error: "Error fetching top selling foods" });
+  }
+};
+
+const getFoodCount = async (req, res) => {
+  try {
+    const count = await collections.foods().countDocuments();
+    res.json({ count });
+  } catch (error) {
+    res.status(500).json({ error: "Error getting food count" });
+  }
+};
+
 module.exports = {
   getFoods,
   getFoodById,
   addFood,
-  updateFood
+  updateFood,
+  getTopSellingFoods,
+  getFoodCount
 };
