@@ -108,11 +108,50 @@ const getFoodCount = async (req, res) => {
   }
 };
 
+const createPurchaseOrder = async (req, res) => {
+  try {
+    const orderData = {
+      ...req.body,
+      orderDate: new Date(),
+      status: 'pending',
+      _id: new ObjectId(),
+    };
+
+    const result = await collections.orders.insertOne(orderData);
+    
+    if (result.insertedId) {
+      await collections.foods.updateOne(
+        { foodName: orderData.foodName },
+        { $inc: { orderCount: 1 } }
+      );
+
+      logger.info(`New order created with ID: ${result.insertedId}`);
+      res.status(201).json({
+        success: true,
+        orderId: result.insertedId,
+        message: 'Order placed successfully'
+      });
+    } else {
+      res.status(400).json({
+        success: false,
+        error: 'Failed to place order'
+      });
+    }
+  } catch (error) {
+    logger.error('Error creating order:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Internal server error while creating order'
+    });
+  }
+};
+
 module.exports = {
   getFoods,
   getFoodById,
   addFood,
   updateFood,
   getTopSellingFoods,
-  getFoodCount
+  getFoodCount,
+  createPurchaseOrder
 };
