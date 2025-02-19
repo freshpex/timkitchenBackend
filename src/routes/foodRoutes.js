@@ -89,7 +89,24 @@ router.get('/orders/user/:email', verifyToken, async (req, res) => {
     }
 });
 
-router.get('/topSellingFoods', foodController.getTopSellingFoods);
+router.get('/topSellingFoods', async (req, res) => {
+    try {
+        const topFoods = await withDatabase(async () => {
+            return await collections.foods
+                .find()
+                .sort({ orderCount: -1 })
+                .limit(6)
+                .toArray();
+        });
+
+        logger.info(`Found ${topFoods.length} top selling foods`);
+        res.json(topFoods);
+    } catch (error) {
+        logger.error('Error fetching top selling foods:', error);
+        res.status(500).json({ error: 'Error fetching top selling foods' });
+    }
+});
+
 router.get('/:id', foodController.getFoodById);
 router.get('/', foodController.getFoods);
 

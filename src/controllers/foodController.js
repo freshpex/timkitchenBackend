@@ -71,13 +71,20 @@ const updateFood = async (req, res) => {
 
 const getTopSellingFoods = async (req, res) => {
   try {
-    const topFoods = await collections.foods()
+    const topFoods = await collections.foods
       .find()
       .sort({ orderCount: -1 })
       .limit(6)
       .toArray();
+
+    if (!topFoods) {
+      return res.status(404).json({ error: "No foods found" });
+    }
+
+    logger.info(`Found ${topFoods.length} top selling foods`);
     res.json(topFoods);
   } catch (error) {
+    logger.error("Error fetching top selling foods:", error);
     res.status(500).json({ error: "Error fetching top selling foods" });
   }
 };
