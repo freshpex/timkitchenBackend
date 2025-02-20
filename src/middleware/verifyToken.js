@@ -3,26 +3,43 @@ const logger = require('../utils/logger');
 
 const verifyToken = (req, res, next) => {
     try {
-        const token = req.cookies?.token || req.headers?.authorization?.split(' ')[1];
+        // Log headers for debugging
+        logger.info('Auth headers:', req.headers.authorization);
+        
+        const authHeader = req.headers.authorization;
+        const token = req.cookies?.token || (authHeader && authHeader.split(' ')[1]);
         
         if (!token) {
-            logger.warn('No token provided');
-            return res.status(401).json({ error: 'Unauthorized: No token provided' });
+            logger.warn('No token found in request');
+            return res.status(401).json({ 
+                error: 'Authentication required', 
+                message: 'Please log in again'
+            });
         }
 
         jwt.verify(token, process.env.DB_ACCESS_SECRET_TOKEN, (err, decoded) => {
             if (err) {
-                logger.error('Token verification failed:', err);
-                return res.status(401).json({ error: 'Unauthorized: Invalid token' });
+                if (err.name === 'TokenExpiredError') {
+                    return res.status(401).json({ 
+                        error: 'Token expired', 
+                        message: 'Please log in again'
+                    });
+                }
+                return res.status(401).json({ 
+                    error: 'Invalid token', 
+                    message: 'Please log in again'
+                });
             }
 
             req.user = decoded;
-            logger.info(`Authenticated user: ${decoded.email}`);
             next();
         });
     } catch (error) {
-        logger.error('Token verification error:', error);
-        res.status(401).json({ error: 'Unauthorized: Token verification failed' });
+        logger.error('Auth error:', error);
+        res.status(500).json({ 
+            error: 'Authentication failed', 
+            message: 'Please try logging in again'
+        });
     }
 };
 

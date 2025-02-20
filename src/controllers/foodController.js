@@ -47,16 +47,25 @@ const getFoodById = async (req, res) => {
 
 const addFood = async (req, res) => {
   try {
-    const foodItem = req.body;
+    const foodItem = {
+      ...req.body,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      orderCount: 0
+    };
+
+    // Validate required fields
+    const requiredFields = ['foodName', 'foodPrice', 'foodCategory', 'foodOrigin', 'foodImage'];
+    const missingFields = requiredFields.filter(field => !foodItem[field]);
     
-    // Add validation if needed
-    if (!foodItem.foodName || !foodItem.foodPrice) {
+    if (missingFields.length > 0) {
       return res.status(400).json({ error: "Missing required fields" });
     }
 
-    const result = await collections.foods().insertOne(foodItem);
+    const result = await collections.foods.insertOne(foodItem);
     
     if (result.insertedId) {
+      logger.info(`Added new food item: ${foodItem.foodName}`);
       res.status(201).json({
         success: true,
         insertedId: result.insertedId,
@@ -66,14 +75,14 @@ const addFood = async (req, res) => {
       res.status(400).json({ error: "Failed to add food" });
     }
   } catch (error) {
-    console.error('Error in addFood:', error);
+    logger.error('Error in addFood:', error);
     res.status(500).json({ error: "Internal server error while adding food" });
   }
 };
 
 const updateFood = async (req, res) => {
   try {
-    const result = await collections.foods().updateOne(
+    const result = await collections.foods.updateOne(
       { _id: new ObjectId(req.params.id) },
       { $set: req.body },
       { upsert: true }

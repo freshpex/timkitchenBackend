@@ -8,59 +8,35 @@ const collections = {
     orders: null
 };
 
-let reconnectAttempts = 0;
-const MAX_RECONNECT_ATTEMPTS = 5;
-const RECONNECT_INTERVAL = 5000;
-
-async function initializeCollections(database) {
-    collections.foods = database.collection('foods');
-    collections.orders = database.collection('orders');
-    await database.command({ collStats: 'foods' });
-    await database.command({ collStats: 'orders' });
-}
-
-async function attemptReconnection() {
-    if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-        logger.error('Max reconnection attempts reached. Please check your database connection.');
-        throw new Error('Failed to reconnect to database after multiple attempts');
-    }
-
-    try {
-        reconnectAttempts++;
-        logger.info(`Attempting to reconnect... (Attempt ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`);
-        await connectToDatabase();
-        reconnectAttempts = 0;
-        logger.success('Successfully reconnected to database');
-    } catch (error) {
-        logger.error(`Reconnection attempt ${reconnectAttempts} failed:`, error.message);
-        setTimeout(attemptReconnection, RECONNECT_INTERVAL);
-    }
-}
-
 async function connectToDatabase() {
     try {
-        if (!process.env.MONGODB_URI) {
-            throw new Error('MONGODB_URI is not defined in environment variables');
+        if (!process.env.DB_USER || !process.env.DB_PASS) {
+            throw new Error('Database credentials not configured');
         }
 
-        logger.info('Connecting to database...');
-        client = await MongoClient.connect(process.env.MONGODB_URI, {
-            serverSelectionTimeoutMS: 30000,
-            connectTimeoutMS: 30000,
-            socketTimeoutMS: 45000,
-            maxPoolSize: 50,
-            minPoolSize: 10,
-            retryWrites: true,
-            // Remove ssl option if connecting to local MongoDB
-            // ssl: true,
+        const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.uamkr.mongodb.net/?retryWrites=true&w=majority`;
+        
+        logger.info('Connecting to MongoDB...');
+        client = new MongoClient(uri, {
+            serverApi: {
+                version: '1',
+                strict: true,
+                deprecationErrors: true,
+            }
         });
 
-        // Test the connection
-        await client.db().command({ ping: 1 });
+        await client.connect();
+        logger.success('Connected to MongoDB!');
 
         db = client.db('timskitchen');
-        await initializeCollections(db);
-        logger.success('Successfully connected to MongoDB');
+        collections.foods = db.collection('foods');
+        collections.orders = db.collection('orders');
+
+        // Test the connection
+        await db.command({ ping: 1 });
+        logger.info('Database connection verified');
+
+        return client;
     } catch (error) {
         logger.error('MongoDB connection error:', error);
         throw error;
@@ -74,48 +50,12 @@ async function closeDatabase() {
         db = null;
         collections.foods = null;
         collections.orders = null;
-    }
-}
-
-function isConnected() {
-    try {
-        // Modern way to check MongoDB connection
-        return client !== null && 
-               client.topology && 
-               client.topology.isConnected() && 
-               db !== null && 
-               collections.foods !== null && 
-               collections.orders !== null;
-    } catch (error) {
-        logger.error('Error checking connection status:', error);
-        return false;
-    }
-}
-
-// Wrapper function for database operations
-async function withDatabase(operation) {
-    try {
-        if (!client || !db) {
-            await connectToDatabase();
-        }
-        return await operation();
-    } catch (error) {
-        if (error.name === 'MongoNetworkError' || 
-            error.message.includes('topology') || 
-            error.message.includes('connection') || 
-            error.message.includes('timeout')) {
-            logger.warn('Database connection issue detected, attempting reconnection...');
-            await reconnectAttempts();
-            return await operation();
-        }
-        throw error;
+        logger.info('Database connection closed');
     }
 }
 
 module.exports = {
-    collections,
     connectToDatabase,
     closeDatabase,
-    isConnected,
-    withDatabase
+    collections
 };
