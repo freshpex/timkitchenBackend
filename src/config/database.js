@@ -8,6 +8,18 @@ const collections = {
     orders: null
 };
 
+const options = {
+    serverApi: {
+        version: '1',
+        strict: true,
+        deprecationErrors: true,
+    },
+    maxPoolSize: 10,
+    serverSelectionTimeoutMS: 5000,
+    socketTimeoutMS: 45000,
+};
+
+// connection function to handle serverless environment
 async function connectToDatabase() {
     try {
         if (!process.env.DB_USER || !process.env.DB_PASS) {
@@ -16,25 +28,14 @@ async function connectToDatabase() {
 
         const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.uamkr.mongodb.net/?retryWrites=true&w=majority`;
         
-        logger.info('Connecting to MongoDB...');
-        client = new MongoClient(uri, {
-            serverApi: {
-                version: '1',
-                strict: true,
-                deprecationErrors: true,
-            }
-        });
-
-        await client.connect();
-        logger.success('Connected to MongoDB!');
-
-        db = client.db('timskitchen');
-        collections.foods = db.collection('foods');
-        collections.orders = db.collection('orders');
-
-        // Test the connection
-        await db.command({ ping: 1 });
-        logger.info('Database connection verified');
+        if (!client) {
+            client = new MongoClient(uri, options);
+            await client.connect();
+            db = client.db('timskitchen');
+            collections.foods = db.collection('foods');
+            collections.orders = db.collection('orders');
+            logger.success('Connected to MongoDB!');
+        }
 
         return client;
     } catch (error) {
