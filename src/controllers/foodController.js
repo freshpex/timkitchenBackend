@@ -1,18 +1,23 @@
 const { ObjectId } = require('mongodb');
 const { collections } = require('../config/database');
+const logger = require('../utils/logger');
 
 const getFoods = async (req, res) => {
   try {
-    const page = parseInt(req.query.page);
-    const size = parseInt(req.query.size);
+    const page = parseInt(req.query.page) || 0;
+    const size = parseInt(req.query.size) || 9;
+    
     const foods = await collections.foods
       .find()
       .skip(page * size)
       .limit(size)
       .toArray();
+      
+    logger.info(`Found ${foods.length} foods`);
     res.json(foods);
   } catch (error) {
-    res.status(500).json({ error: "Error fetching foods" });
+    logger.error('Error fetching foods:', error);
+    res.status(500).json([]);
   }
 };
 
@@ -101,10 +106,11 @@ const getTopSellingFoods = async (req, res) => {
 
 const getFoodCount = async (req, res) => {
   try {
-    const count = await collections.foods().countDocuments();
+    const count = await collections.foods.countDocuments();
     res.json({ count });
   } catch (error) {
-    res.status(500).json({ error: "Error getting food count" });
+    logger.error('Error getting food count:', error);
+    res.status(500).json({ count: 0, error: error.message });
   }
 };
 
@@ -146,6 +152,58 @@ const createPurchaseOrder = async (req, res) => {
   }
 };
 
+const getUserFoods = async (req, res) => {
+  try {
+    const { email } = req.params;
+    if (req.user.email !== email) {
+      return res.status(403).json({ error: "Unauthorized access" });
+    }
+    
+    const foods = await collections.foods
+      .find({ email: email })
+      .toArray();
+      
+    logger.info(`Found ${foods.length} foods for user ${email}`);
+    res.json(foods);
+  } catch (error) {
+    logger.error('Error fetching user foods:', error);
+    res.status(500).json({ error: "Error fetching user foods" });
+  }
+};
+
+const getUserOrders = async (req, res) => {
+  try {
+    const { email } = req.params;
+    if (req.user.email !== email) {
+      return res.status(403).json({ error: "Unauthorized access" });
+    }
+    
+    const orders = await collections.orders
+      .find({ userEmail: email })
+      .toArray();
+      
+    logger.info(`Found ${orders.length} orders for user ${email}`);
+    res.json(orders);
+  } catch (error) {
+    logger.error('Error fetching user orders:', error);
+    res.status(500).json({ error: "Error fetching orders" });
+  }
+};
+
+const getPurchaseOrders = async (req, res) => {
+  try {
+    const orders = await collections.orders
+      .find()
+      .toArray();
+      
+    logger.info(`Found ${orders.length} purchase orders`);
+    res.json(orders);
+  } catch (error) {
+    logger.error('Error fetching purchase orders:', error);
+    res.status(500).json({ error: "Error fetching purchase orders" });
+  }
+};
+
 module.exports = {
   getFoods,
   getFoodById,
@@ -153,5 +211,8 @@ module.exports = {
   updateFood,
   getTopSellingFoods,
   getFoodCount,
-  createPurchaseOrder
+  createPurchaseOrder,
+  getUserFoods,
+  getUserOrders,
+  getPurchaseOrders
 };
