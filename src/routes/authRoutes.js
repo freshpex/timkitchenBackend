@@ -21,7 +21,10 @@ router.post('/jwt', (req, res) => {
         if (!process.env.DB_ACCESS_SECRET_TOKEN) {
             throw new Error('JWT secret not configured');
         }
-        const token = jwt.sign(user, process.env.DB_ACCESS_SECRET_TOKEN, { expiresIn: '1h' });
+        const token = jwt.sign(user, process.env.DB_ACCESS_SECRET_TOKEN, { 
+            expiresIn: '1h',
+            algorithm: 'HS256'
+        });
         
         res.cookie('token', token, {
             httpOnly: true,
