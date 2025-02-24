@@ -15,7 +15,7 @@ app.use(cors({
 app.use(cookieParser());
 
 // Routes
-app.use('/api/foods', foodRoutes);
+app.use('/api', foodRoutes);
 app.use('/api', authRoutes);
 
 // Base route

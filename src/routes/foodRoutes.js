@@ -61,41 +61,37 @@ router.post('/addFood', verifyToken, async (req, res) => {
 
 // Get routes
 router.get('/foodCount', foodController.getFoodCount);
-router.get('/topSellingFoods', foodController.getTopSellingFoods);
 router.get('/foods/user/:email', verifyToken, foodController.getUserFoods);
-router.get('/foods/:id', foodController.getFoodById);
 router.get('/foods', foodController.getFoods);
 router.get('/orders/user/:email', verifyToken, foodController.getUserOrders);
 router.get('/purchaseFood', verifyToken, foodController.getPurchaseOrders);
-router.post('/purchaseFood', verifyToken, foodController.createPurchaseOrder);
-
-router.get('/update/:id', verifyToken, async (req, res) => {
-    try {
-        const { id } = req.params;
-        if (!ObjectId.isValid(id)) {
-            return res.status(400).json({ error: "Invalid food ID format" });
-        }
-
-        const food = await collections.foods.findOne({
-            _id: new ObjectId(id)
-        });
-
-        if (!food) {
-            return res.status(404).json({ error: "Food not found" });
-        }
-
-        res.json(food);
-    } catch (error) {
-        logger.error('Error fetching food for update:', error);
-        res.status(500).json({ error: "Error fetching food details" });
-    }
-});
-
-// Put generic routes last
-router.get('/:id', foodController.getFoodById);
 router.get('/', foodController.getFoods);
 
-// PUT routes
+// Public routes that don't need token verification
+router.get('/topSellingFoods', async (req, res) => {
+  try {
+    logger.request(req);
+    await foodController.getTopSellingFoods(req, res);
+  } catch (error) {
+    logger.error('Route error in topSellingFoods:', error);
+    res.status(500).json({ 
+      success: false, 
+      error: "Internal server error",
+      details: error.message 
+    });
+  }
+});
+
+// Public food detail routes
+router.get('/foods/:id', foodController.getFoodById);
+router.get('/topFood/:id', foodController.getTopFoodById);
+
+// Purchase routes
+router.post('/purchaseFood', verifyToken, foodController.createPurchaseOrder);
+
+// Update routes
+router.get('/update/:id', verifyToken, foodController.getFoodForUpdate);
+
 router.put('/update/:id', verifyToken, async (req, res) => {
     try {
         const { id } = req.params;
@@ -131,6 +127,94 @@ router.put('/update/:id', verifyToken, async (req, res) => {
     } catch (error) {
         logger.error('Error updating food:', error);
         res.status(500).json({ error: "Error updating food" });
+    }
+});
+
+// Get top food by ID
+router.get('/topFood/:id', verifyToken, async (req, res) => {
+    try {
+        const { id } = req.params;
+        
+        if (!ObjectId.isValid(id)) {
+            return res.status(400).json({ 
+                success: false, 
+                error: "Invalid food ID format" 
+            });
+        }
+
+        const food = await collections.foods.findOne({
+            _id: new ObjectId(id)
+        });
+
+        if (!food) {
+            return res.status(404).json({ 
+                success: false, 
+                error: "Food not found" 
+            });
+        }
+
+        res.json({
+            success: true,
+            food
+        });
+    } catch (error) {
+        logger.error('Error fetching top food:', error);
+        res.status(500).json({ 
+            success: false, 
+            error: "Error fetching food details" 
+        });
+    }
+});
+
+
+// Delete order route
+router.delete('/orders/:id', verifyToken, async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        if (!ObjectId.isValid(id)) {
+            return res.status(400).json({
+                success: false,
+                error: "Invalid order ID format"
+            });
+        }
+
+        const order = await collections.orders.findOne({ _id: new ObjectId(id) });
+
+        if (!order) {
+            return res.status(404).json({
+                success: false,
+                error: "Order not found"
+            });
+        }
+
+        if (order.userEmail !== req.user.email) {
+            return res.status(403).json({
+                success: false,
+                error: "Unauthorized: You can only delete your own orders"
+            });
+        }
+
+        const result = await collections.orders.deleteOne({ _id: new ObjectId(id) });
+
+        if (result.deletedCount === 0) {
+            return res.status(400).json({
+                success: false,
+                error: "Failed to delete order"
+            });
+        }
+
+        logger.info(`Order deleted successfully: ${id}`);
+        res.json({
+            success: true,
+            message: "Order deleted successfully"
+        });
+    } catch (error) {
+        logger.error('Error deleting order:', error);
+        res.status(500).json({
+            success: false,
+            error: "Error deleting order"
+        });
     }
 });
 
