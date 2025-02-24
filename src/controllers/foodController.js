@@ -101,15 +101,19 @@ const getTopSellingFoods = async (req, res) => {
       .limit(6)
       .toArray();
 
-    if (!topFoods) {
-      return res.status(404).json({ error: "No foods found" });
+    if (!topFoods?.length) {
+      logger.warn('No top selling foods found');
+      return res.json([]);
     }
 
     logger.info(`Found ${topFoods.length} top selling foods`);
     res.json(topFoods);
   } catch (error) {
-    logger.error("Error fetching top selling foods:", error);
-    res.status(500).json({ error: "Error fetching top selling foods" });
+    logger.error('Error fetching top selling foods:', error);
+    res.status(500).json({ 
+      error: 'Failed to fetch top selling foods',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
   }
 };
 
