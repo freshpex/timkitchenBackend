@@ -1,18 +1,25 @@
 const express = require('express');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
+const requestLogger = require('./middleware/requestLogger');
+const { errorHandler } = require('./middleware/errorHandler');
 const foodRoutes = require('./routes/foodRoutes');
 const authRoutes = require('./routes/authRoutes');
 
 const app = express();
 
-// Middleware
-app.use(express.json());
+// Security middleware
+app.use(express.json({ limit: '10kb' }));
 app.use(cors({
-  origin: 'http://localhost:5173',
-  credentials: true
+    origin: process.env.NODE_ENV === 'production' 
+        ? process.env.FRONTEND_URL 
+        : 'http://localhost:5173',
+    credentials: true
 }));
 app.use(cookieParser());
+
+// Request logging
+app.use(requestLogger);
 
 // Routes
 app.use('/api', foodRoutes);
@@ -20,13 +27,18 @@ app.use('/api', authRoutes);
 
 // Base route
 app.get('/', (req, res) => {
-  res.send('Restaurant website is running');
+    res.send('Restaurant website is running');
 });
 
-// Error handling middleware
-app.use((err, req, res, next) => {
-  console.error(err.stack);
-  res.status(500).json({ message: 'Something went wrong!' });
+// Error handling
+app.use(errorHandler);
+
+// 404 handler
+app.use('*', (req, res) => {
+    res.status(404).json({
+        status: 'fail',
+        message: `Can't find ${req.originalUrl} on this server!`
+    });
 });
 
 module.exports = app;

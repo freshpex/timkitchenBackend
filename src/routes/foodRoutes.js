@@ -87,7 +87,33 @@ router.get('/foods/:id', foodController.getFoodById);
 router.get('/topFood/:id', foodController.getTopFoodById);
 
 // Purchase routes
-router.post('/purchaseFood', verifyToken, foodController.createPurchaseOrder);
+router.post('/purchaseFood', verifyToken, async (req, res) => {
+    try {
+        const orderData = {
+            ...req.body,
+            createdAt: new Date(),
+            status: 'pending',
+            userEmail: req.user.email // Make sure this matches with the token
+        };
+
+        const result = await collections.orders.insertOne(orderData);
+        
+        if (!result.insertedId) {
+            throw new Error('Failed to create order');
+        }
+
+        res.status(201).json({
+            success: true,
+            orderId: result.insertedId
+        });
+    } catch (error) {
+        logger.error('Error creating purchase order:', error);
+        res.status(500).json({ 
+            success: false, 
+            error: error.message 
+        });
+    }
+});
 
 // Update routes
 router.get('/update/:id', verifyToken, foodController.getFoodForUpdate);
