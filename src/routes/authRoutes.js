@@ -27,11 +27,13 @@ router.post('/jwt', (req, res) => {
 
         const token = jwt.sign(
             { email: user.email }, 
-            process.env.DB_ACCESS_SECRET_TOKEN, 
-            { expiresIn: '1h' }
+            process.env.DB_ACCESS_SECRET_TOKEN,
+            { 
+                expiresIn: '1h',
+                algorithm: 'HS256'
+            }
         );
 
-        // Set both cookie and return token
         res.cookie('token', token, {
             httpOnly: true,
             secure: process.env.NODE_ENV === 'production',

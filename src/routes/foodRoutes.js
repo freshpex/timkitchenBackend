@@ -189,6 +189,63 @@ router.get('/topFood/:id', verifyToken, async (req, res) => {
     }
 });
 
+// Add this new PATCH route for updating food quantity
+router.patch('/foods/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({ 
+        success: false, 
+        error: "Invalid food ID format" 
+      });
+    }
+
+    const food = await collections.foods.findOne({
+      _id: new ObjectId(id)
+    });
+
+    if (!food) {
+      return res.status(404).json({ 
+        success: false, 
+        error: "Food not found" 
+      });
+    }
+
+    // Update the quantity
+    // If req.body.quantity is negative, it will reduce the current quantity
+    const newQuantity = Math.max(0, parseInt(food.foodQuantity || 0) + parseInt(req.body.quantity));
+    
+    const result = await collections.foods.updateOne(
+      { _id: new ObjectId(id) },
+      { $set: { 
+        foodQuantity: newQuantity.toString(),
+        updatedAt: new Date(),
+        // Increment order count if this was an order (quantity decreases)
+        ...(req.body.quantity < 0 ? { orderCount: (food.orderCount || 0) + 1 } : {})
+      }}
+    );
+
+    if (result.modifiedCount === 0) {
+      return res.status(400).json({
+        success: false,
+        error: "No changes made"
+      });
+    }
+
+    logger.info(`Food quantity updated for ID: ${id}`);
+    res.json({
+      success: true,
+      newQuantity
+    });
+  } catch (error) {
+    logger.error('Error updating food quantity:', error);
+    res.status(500).json({
+      success: false,
+      error: "Error updating food quantity"
+    });
+  }
+});
 
 // Delete order route
 router.delete('/orders/:id', verifyToken, async (req, res) => {
