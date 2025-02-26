@@ -12,7 +12,7 @@ const app = express();
 // Security middleware
 app.use(express.json({ limit: '10kb' }));
 app.use(cors({
-    origin: 'http://localhost:5173',
+    origin: ['http://localhost:5173', 'https://timskitchenb.vercel.app', 'https://timskitchen.vercel.app', 'https://timskitchen4u.vercel.app'],
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
     allowedHeaders: ['Content-Type', 'Authorization']
