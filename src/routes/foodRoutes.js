@@ -61,7 +61,30 @@ router.post('/addFood', verifyToken, async (req, res) => {
 
 // Get routes
 router.get('/foodCount', foodController.getFoodCount);
-router.get('/foods/user/:email', verifyToken, foodController.getUserFoods);
+
+router.get('/foods/user/:email', verifyToken, async (req, res) => {
+    try {
+        const { email } = req.params;
+        
+        // Verify that the requesting user matches the email parameter
+        if (req.user.email !== email) {
+            return res.status(403).json({
+                success: false,
+                error: 'Unauthorized: You can only view your own foods'
+            });
+        }
+
+        const foods = await collections.foods.find({ email }).toArray();
+        res.json(foods);
+    } catch (error) {
+        logger.error('Error fetching user foods:', error);
+        res.status(500).json({
+            success: false,
+            error: "Error fetching user foods"
+        });
+    }
+});
+
 router.get('/foods', foodController.getFoods);
 router.get('/orders/user/:email', verifyToken, foodController.getUserOrders);
 router.get('/purchaseFood', verifyToken, foodController.getPurchaseOrders);
@@ -87,33 +110,7 @@ router.get('/foods/:id', foodController.getFoodById);
 router.get('/topFood/:id', foodController.getTopFoodById);
 
 // Purchase routes
-router.post('/purchaseFood', verifyToken, async (req, res) => {
-    try {
-        const orderData = {
-            ...req.body,
-            createdAt: new Date(),
-            status: 'pending',
-            userEmail: req.user.email // Make sure this matches with the token
-        };
-
-        const result = await collections.orders.insertOne(orderData);
-        
-        if (!result.insertedId) {
-            throw new Error('Failed to create order');
-        }
-
-        res.status(201).json({
-            success: true,
-            orderId: result.insertedId
-        });
-    } catch (error) {
-        logger.error('Error creating purchase order:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: error.message 
-        });
-    }
-});
+router.post('/purchaseFood', verifyToken, foodController.createPurchaseOrder);
 
 // Update routes
 router.get('/update/:id', verifyToken, foodController.getFoodForUpdate);

@@ -18,23 +18,35 @@ router.post('/test-token', (req, res) => {
 router.post('/jwt', (req, res) => {
     try {
         const user = req.body;
-        if (!process.env.DB_ACCESS_SECRET_TOKEN) {
-            throw new Error('JWT secret not configured');
+        if (!user.email) {
+            return res.status(400).json({ 
+                success: false, 
+                error: 'Email is required' 
+            });
         }
-        const token = jwt.sign(user, process.env.DB_ACCESS_SECRET_TOKEN, { 
-            expiresIn: '1h',
-            algorithm: 'HS256'
-        });
-        
+
+        const token = jwt.sign(
+            { email: user.email }, 
+            process.env.DB_ACCESS_SECRET_TOKEN, 
+            { expiresIn: '1h' }
+        );
+
+        // Set both cookie and return token
         res.cookie('token', token, {
             httpOnly: true,
             secure: process.env.NODE_ENV === 'production',
             sameSite: 'strict',
             maxAge: 60 * 60 * 1000
-        }).json({ success: true });
+        }).json({
+            success: true,
+            token
+        });
     } catch (error) {
         console.error('JWT creation error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ 
+            success: false, 
+            error: error.message 
+        });
     }
 });
 
