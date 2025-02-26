@@ -5,12 +5,18 @@ const foodController = require('../controllers/foodController');
 const verifyToken = require('../middleware/verifyToken');
 const logger = require('../utils/logger');
 const { ObjectId } = require('mongodb');
+const { upload, uploadToSupabase } = require('../middleware/upload');
 
-// POST routes
-router.post('/addFood', verifyToken, async (req, res) => {
+
+router.post('/addFood', verifyToken, upload.single('foodImage'), uploadToSupabase, async (req, res) => {
     try {
+        const foodImageUrl = req.file ? 
+            `${process.env.SUPABASE_S3_PUBLIC_IMAGE_ENDPOINT}/${req.file.filename}` : 
+            req.body.foodImage;
+
         const foodItem = {
             ...req.body,
+            foodImage: foodImageUrl,
             createdAt: new Date(),
             updatedAt: new Date(),
             orderCount: 0,
@@ -18,7 +24,7 @@ router.post('/addFood', verifyToken, async (req, res) => {
         };
 
         // Validate required fields
-        const requiredFields = ['foodName', 'foodPrice', 'foodCategory', 'foodOrigin', 'foodImage'];
+        const requiredFields = ['foodName', 'foodPrice', 'foodCategory', 'foodOrigin'];
         const missingFields = requiredFields.filter(field => !foodItem[field]);
         
         if (missingFields.length > 0) {
@@ -26,6 +32,13 @@ router.post('/addFood', verifyToken, async (req, res) => {
             return res.status(400).json({
                 success: false,
                 error: `Missing required fields: ${missingFields.join(', ')}`
+            });
+        }
+
+        if (!foodItem.foodImage) {
+            return res.status(400).json({
+                success: false,
+                error: 'Food image is required'
             });
         }
 
