@@ -7,14 +7,22 @@ const logger = require('../utils/logger');
 router.post('/upload-profile-image', upload.single('profileImage'), uploadToSupabase, async (req, res) => {
     try {
         if (!req.file) {
+            logger.warn('Profile image upload attempted but no file was provided');
             return res.status(400).json({
                 success: false,
                 error: 'No image file provided'
             });
         }
+        
+        const imageUrl = req.file.url;
 
-        // Return the public URL for the uploaded image
-        const imageUrl = `${process.env.SUPABASE_S3_ENDPOINT}/object/public/${process.env.SUPABASE_S3_BUCKET_NAME}/profiles/${req.file.filename}`;
+        if (!imageUrl) {
+            logger.error('Missing image URL after Supabase upload');
+            return res.status(500).json({
+                success: false,
+                error: 'Failed to generate image URL'
+            });
+        }
         
         logger.info(`Profile image uploaded successfully: ${imageUrl}`);
         

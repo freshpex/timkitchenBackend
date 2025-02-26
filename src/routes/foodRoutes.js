@@ -10,9 +10,15 @@ const { upload, uploadToSupabase } = require('../middleware/upload');
 
 router.post('/addFood', verifyToken, upload.single('foodImage'), uploadToSupabase, async (req, res) => {
     try {
-        const foodImageUrl = req.file ? 
-            `${process.env.SUPABASE_S3_PUBLIC_IMAGE_ENDPOINT}/${req.file.filename}` : 
-            req.body.foodImage;
+        if (!req.file) {
+            logger.warn('Profile image upload attempted but no file was provided');
+            return res.status(400).json({
+                success: false,
+                error: 'No image file provided'
+            });
+        }
+        
+        const foodImageUrl = req.file.url;
 
         const foodItem = {
             ...req.body,
