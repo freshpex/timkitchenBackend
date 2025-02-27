@@ -1,0 +1,154 @@
+const express = require('express');
+const router = express.Router();
+const { ObjectId } = require('mongodb');
+const { collections } = require('../config/database');
+const verifyToken = require('../middleware/verifyToken');
+const { checkAdmin } = require('../middleware/checkRole');
+const logger = require('../utils/logger');
+
+// Get all orders (admin only)
+router.get('/orders', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const orders = await collections.orders.find().toArray();
+    
+    res.json({
+      success: true,
+      count: orders.length,
+      orders
+    });
+  } catch (error) {
+    logger.error(`Error fetching all orders: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching orders'
+    });
+  }
+});
+
+// Update order status (admin only)
+router.patch('/orders/:id/status', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+    
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid order ID format'
+      });
+    }
+    
+    if (!status || !['pending', 'preparing', 'ready', 'delivered', 'cancelled'].includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid status value'
+      });
+    }
+    
+    const result = await collections.orders.updateOne(
+      { _id: new ObjectId(id) },
+      { $set: { 
+        status,
+        updatedAt: new Date(),
+        updatedBy: req.user.email
+      }}
+    );
+    
+    if (result.matchedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Order not found'
+      });
+    }
+    
+    logger.info(`Order status updated: ${id} -> ${status} by ${req.user.email}`);
+    res.json({
+      success: true,
+      message: 'Order status updated successfully'
+    });
+  } catch (error) {
+    logger.error(`Error updating order status: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error updating order status'
+    });
+  }
+});
+
+// Delete any food item (admin only)
+router.delete('/foods/:id', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid food ID format'
+      });
+    }
+    
+    const result = await collections.foods.deleteOne({
+      _id: new ObjectId(id)
+    });
+    
+    if (result.deletedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Food item not found'
+      });
+    }
+    
+    logger.info(`Food item deleted by admin: ${id}`);
+    res.json({
+      success: true,
+      message: 'Food item deleted successfully'
+    });
+  } catch (error) {
+    logger.error(`Error deleting food item: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error deleting food item'
+    });
+  }
+});
+
+// Get system statistics (admin only)
+router.get('/stats', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const foodCount = await collections.foods.countDocuments();
+    const orderCount = await collections.orders.countDocuments();
+    const userCount = await collections.users.countDocuments();
+    
+    // Get recent orders
+    const recentOrders = await collections.orders
+      .find()
+      .sort({ createdAt: -1 })
+      .limit(5)
+      .toArray();
+    
+    // Calculate total revenue
+    const allOrders = await collections.orders.find().toArray();
+    const totalRevenue = allOrders.reduce((sum, order) => {
+      return sum + (Number(order.totalPrice) || 0);
+    }, 0);
+    
+    res.json({
+      success: true,
+      stats: {
+        foodCount,
+        orderCount,
+        userCount,
+        totalRevenue,
+        recentOrders
+      }
+    });
+  } catch (error) {
+    logger.error(`Error getting system stats: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error getting system statistics'
+    });
+  }
+});
+
+module.exports = router;

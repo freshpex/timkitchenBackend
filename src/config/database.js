@@ -5,7 +5,8 @@ let client = null;
 let db = null;
 const collections = {
     foods: null,
-    orders: null
+    orders: null,
+    users: null
 };
 
 const options = {
@@ -34,6 +35,7 @@ async function connectToDatabase() {
             db = client.db('timskitchen');
             collections.foods = db.collection('foods');
             collections.orders = db.collection('orders');
+            collections.users = db.collection('users');
             logger.success('Connected to MongoDB!');
         }
 
@@ -51,6 +53,7 @@ async function closeDatabase() {
         db = null;
         collections.foods = null;
         collections.orders = null;
+        collections.users = null;
         logger.info('Database connection closed');
     }
 }

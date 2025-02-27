@@ -6,6 +6,7 @@ const { errorHandler } = require('./middleware/errorHandler');
 const foodRoutes = require('./routes/foodRoutes');
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
+const adminRoutes = require('./routes/adminRoutes');
 
 const app = express();
 
@@ -26,6 +27,7 @@ app.use(requestLogger);
 app.use('/api', foodRoutes);
 app.use('/api', authRoutes);
 app.use('/api', userRoutes);
+app.use('/api/admin', adminRoutes);
 
 // Base route
 app.get('/', (req, res) => {
