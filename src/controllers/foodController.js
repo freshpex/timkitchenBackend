@@ -51,6 +51,12 @@ const getFoodById = async (req, res) => {
 
 const addFood = async (req, res) => {
   try {
+    if (!req.user || req.user.role !== 'admin') {
+      return res.status(403).json({ 
+        error: "Unauthorized: Only admins can add food items"
+      });
+    }
+
     const foodItem = req.body;
     
     // Add validation if needed
