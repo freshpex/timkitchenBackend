@@ -7,6 +7,7 @@ const foodRoutes = require('./routes/foodRoutes');
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
 const adminRoutes = require('./routes/adminRoutes');
+const morgan = require('morgan');
 
 const app = express();
 
@@ -19,6 +20,7 @@ app.use(cors({
     allowedHeaders: ['Content-Type', 'Authorization']
 }));
 app.use(cookieParser());
+app.use(morgan('dev'));
 
 // Request logging
 app.use(requestLogger);
@@ -31,7 +33,7 @@ app.use('/api/admin', adminRoutes);
 
 // Base route
 app.get('/', (req, res) => {
-    res.send('Restaurant website is running');
+    res.send("Tim's Kitchen API is running!");
 });
 
 // Error handling

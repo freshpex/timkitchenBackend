@@ -50,7 +50,6 @@ router.post('/user/register', verifyToken, async (req, res) => {
       });
     }
     
-    // Ensure user can only register themselves
     if (email !== req.user.email) {
       return res.status(403).json({ 
         success: false, 
@@ -127,6 +126,26 @@ router.post('/user/profile-image', verifyToken, upload.single('profileImage'), u
     res.status(500).json({
       success: false,
       message: 'Error uploading profile image'
+    });
+  }
+});
+
+router.get('/user/check-admin', verifyToken, loadUserRole, async (req, res) => {
+  try {
+    const user = await collections.users.findOne({ email: req.user.email });
+    
+    res.json({
+      success: true,
+      email: req.user.email,
+      isAdmin: user?.role === 'admin',
+      role: user?.role || 'member',
+      userInDb: !!user
+    });
+  } catch (error) {
+    logger.error(`Error checking admin status: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error checking admin status'
     });
   }
 });

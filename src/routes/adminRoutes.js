@@ -151,4 +151,137 @@ router.get('/stats', verifyToken, checkAdmin, async (req, res) => {
   }
 });
 
+// Promote/demote user to different role (admin only)
+router.patch('/users/:email/role', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { email } = req.params;
+    const { role } = req.body;
+    
+    if (!email) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email is required'
+      });
+    }
+    
+    if (!role || !['admin', 'member'].includes(role)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid role. Must be either "admin" or "member"'
+      });
+    }
+    
+    // Update role in MongoDB
+    const result = await collections.users.updateOne(
+      { email },
+      { $set: { role, updatedAt: new Date() }}
+    );
+    
+    if (result.matchedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found'
+      });
+    }
+    
+    logger.info(`User role updated: ${email} -> ${role} by ${req.user.email}`);
+    res.json({
+      success: true,
+      message: `User role updated to ${role}`
+    });
+  } catch (error) {
+    logger.error(`Error updating user role: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error updating user role'
+    });
+  }
+});
+
+// Get all users (admin only)
+router.get('/users', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const users = await collections.users
+      .find()
+      .project({ password: 0 })
+      .toArray();
+    
+    res.json({
+      success: true,
+      users
+    });
+  } catch (error) {
+    logger.error(`Error fetching users list: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching users'
+    });
+  }
+});
+
+// Special route for making a user admin via curl (no auth required - only for initial setup)
+// This route should be disabled in production or protected by a secret key
+router.post('/setup-admin', async (req, res) => {
+  try {
+    const { email, secretKey } = req.body;
+    
+    // Verify the secret key (should match your env variable)
+    const validSecretKey = process.env.ADMIN_SETUP_SECRET || 'tim-kitchen-super-secret-key';
+    
+    if (secretKey !== validSecretKey) {
+      return res.status(403).json({
+        success: false,
+        message: 'Invalid secret key'
+      });
+    }
+    
+    if (!email) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email is required'
+      });
+    }
+    
+    console.log(`Setting up admin for email: ${email}`);
+    
+    // Check if the user exists
+    const user = await collections.users.findOne({ email });
+    
+    if (!user) {
+      // Create user if doesn't exist
+      await collections.users.insertOne({
+        email,
+        role: 'admin',
+        createdAt: new Date(),
+        updatedAt: new Date()
+      });
+      
+      logger.warn(`Created new admin user: ${email} via special setup route`);
+      return res.json({
+        success: true,
+        message: 'New admin user created'
+      });
+    }
+    
+    // Update existing user to admin
+    await collections.users.updateOne(
+      { email },
+      { $set: { role: 'admin', updatedAt: new Date() }}
+    );
+    
+    logger.warn(`User promoted to admin: ${email} via special setup route`);
+    res.json({
+      success: true,
+      message: 'User has been made an admin'
+    });
+  } catch (error) {
+    logger.error(`Error in setup-admin route: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to set up admin user',
+      error: error.message
+    });
+  }
+});
+
 module.exports = router;
