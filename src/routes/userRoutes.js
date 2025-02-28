@@ -39,7 +39,7 @@ router.get('/user/profile', verifyToken, loadUserRole, async (req, res) => {
 });
 
 // Create or update user profile
-router.post('/user/register', verifyToken, async (req, res) => {
+router.post('/register', verifyToken, async (req, res) => {
   try {
     const { email, name } = req.body;
     
@@ -102,7 +102,7 @@ router.post('/user/register', verifyToken, async (req, res) => {
 });
 
 // Upload profile image
-router.post('/user/profile-image', verifyToken, upload.single('profileImage'), uploadToSupabase, async (req, res) => {
+router.post('/profile-image', verifyToken, upload.single('profileImage'), uploadToSupabase, async (req, res) => {
   try {
     if (!req.file || !req.file.url) {
       return res.status(400).json({

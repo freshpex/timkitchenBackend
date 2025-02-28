@@ -8,6 +8,7 @@ const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const morgan = require('morgan');
+const printRoutes = require('./debug-routes');
 
 const app = express();
 
@@ -35,6 +36,9 @@ app.use('/api/admin', adminRoutes);
 app.get('/', (req, res) => {
     res.send("Tim's Kitchen API is running!");
 });
+
+// Print routes after they're all defined
+printRoutes(app);
 
 // Error handling
 app.use(errorHandler);
