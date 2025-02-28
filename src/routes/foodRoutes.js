@@ -66,7 +66,6 @@ router.get('/foods/user/:email', verifyToken, async (req, res) => {
     try {
         const { email } = req.params;
         
-        // Verify that the requesting user matches the email parameter
         if (req.user.email !== email) {
             return res.status(403).json({
                 success: false,
@@ -213,7 +212,6 @@ router.patch('/foods/:id', async (req, res) => {
     }
 
     // Update the quantity
-    // If req.body.quantity is negative, it will reduce the current quantity
     const newQuantity = Math.max(0, parseInt(food.foodQuantity || 0) + parseInt(req.body.quantity));
     
     const result = await collections.foods.updateOne(
@@ -221,7 +219,6 @@ router.patch('/foods/:id', async (req, res) => {
       { $set: { 
         foodQuantity: newQuantity.toString(),
         updatedAt: new Date(),
-        // Increment order count if this was an order (quantity decreases)
         ...(req.body.quantity < 0 ? { orderCount: (food.orderCount || 0) + 1 } : {})
       }}
     );

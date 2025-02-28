@@ -213,4 +213,78 @@ router.patch('/admin/users/:email/role', verifyToken, checkAdmin, async (req, re
   }
 });
 
+// Sync Firebase user with MongoDB database
+router.post('/user/sync', verifyToken, async (req, res) => {
+  try {
+    const { uid, email, displayName } = req.body;
+    if (!email) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email is required for user synchronization'
+      });
+    }
+    
+    if (req.user.email !== email) {
+      return res.status(403).json({
+        success: false,
+        message: 'You can only sync your own account'
+      });
+    }
+    
+    let user = await collections.users.findOne({ 
+      $or: [{ email }, { uid }]
+    });
+    
+    if (user) {
+      const result = await collections.users.updateOne(
+        { email },
+        { 
+          $set: { 
+            uid: uid || user.uid,
+            displayName: displayName || user.displayName,
+            lastLogin: new Date(),
+            updatedAt: new Date()
+          }
+        }
+      );
+      
+      user = await collections.users.findOne({ email });
+      
+      logger.info(`User synced/updated: ${email}`);
+    } else {
+      const newUser = {
+        email,
+        uid,
+        displayName,
+        role: 'member',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        lastLogin: new Date()
+      };
+      
+      await collections.users.insertOne(newUser);
+      user = newUser;
+      
+      logger.info(`New user created during sync: ${email}`);
+    }
+    
+    res.json({
+      success: true,
+      user: {
+        uid: user.uid,
+        email: user.email,
+        displayName: user.displayName,
+        role: user.role || 'member',
+        createdAt: user.createdAt
+      }
+    });
+  } catch (error) {
+    logger.error(`Error syncing user: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error syncing user data'
+    });
+  }
+});
+
 module.exports = router;
