@@ -112,6 +112,25 @@ router.delete('/foods/:id', verifyToken, checkAdmin, async (req, res) => {
   }
 });
 
+// Get all foods (admin only)
+router.get('/foods', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const foods = await collections.foods.find().toArray();
+    
+    res.json({
+      success: true,
+      count: foods.length,
+      foods
+    });
+  } catch (error) {
+    logger.error(`Error fetching all foods: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching foods'
+    });
+  }
+});
+
 // Get system statistics (admin only)
 router.get('/stats', verifyToken, checkAdmin, async (req, res) => {
   try {
@@ -248,7 +267,6 @@ router.post('/setup-admin', async (req, res) => {
     const user = await collections.users.findOne({ email });
     
     if (!user) {
-      // Create user if doesn't exist
       await collections.users.insertOne({
         email,
         role: 'admin',
