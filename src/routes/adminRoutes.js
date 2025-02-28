@@ -284,4 +284,40 @@ router.post('/setup-admin', async (req, res) => {
   }
 });
 
+// Get monthly revenue (admin only)
+router.get('/monthly-revenue', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const orders = await collections.orders.find().toArray();
+    
+    // Calculate revenue by month
+    const monthlyRevenue = {};
+    
+    orders.forEach(order => {
+      if (!order.createdAt || !order.totalPrice) return;
+      
+      const date = new Date(order.createdAt);
+      const year = date.getFullYear();
+      const month = date.getMonth() + 1; // JavaScript months are 0-indexed
+      const key = `${year}-${String(month).padStart(2, '0')}`;
+      
+      if (!monthlyRevenue[key]) {
+        monthlyRevenue[key] = 0;
+      }
+      
+      monthlyRevenue[key] += parseFloat(order.totalPrice) || 0;
+    });
+    
+    res.json({
+      success: true,
+      monthlyRevenue
+    });
+  } catch (error) {
+    logger.error(`Error calculating monthly revenue: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error calculating monthly revenue'
+    });
+  }
+});
+
 module.exports = router;
