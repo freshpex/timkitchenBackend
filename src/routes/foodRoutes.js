@@ -133,6 +133,7 @@ router.post('/purchaseFood', verifyToken, foodController.createPurchaseOrder);
 // Update routes
 router.get('/update/:id', verifyToken, foodController.getFoodForUpdate);
 
+// Update the PUT route for food updates
 router.put('/update/:id', verifyToken, async (req, res) => {
     try {
         const { id } = req.params;
@@ -141,7 +142,6 @@ router.put('/update/:id', verifyToken, async (req, res) => {
             return res.status(400).json({ error: "Invalid food ID format" });
         }
 
-        // Check if the food exists and belongs to the user
         const existingFood = await collections.foods.findOne({
             _id: new ObjectId(id)
         });
@@ -150,8 +150,10 @@ router.put('/update/:id', verifyToken, async (req, res) => {
             return res.status(404).json({ error: "Food not found" });
         }
 
-        if (existingFood.email !== req.user.email) {
-            return res.status(403).json({ error: "Unauthorized: You can only update your own foods" });
+        if (existingFood.email !== req.user.email && req.user.role !== 'admin') {
+            return res.status(403).json({ 
+                error: "Unauthorized: You can only update your own foods unless you're an admin" 
+            });
         }
 
         const result = await collections.foods.updateOne(
@@ -163,7 +165,7 @@ router.put('/update/:id', verifyToken, async (req, res) => {
             return res.status(400).json({ error: "No changes made" });
         }
 
-        logger.info(`Food updated successfully: ${id}`);
+        logger.info(`Food updated successfully: ${id} by ${req.user.email} (${req.user.role || 'user'})`);
         res.json({ success: true, message: "Food updated successfully" });
     } catch (error) {
         logger.error('Error updating food:', error);
