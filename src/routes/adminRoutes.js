@@ -75,6 +75,58 @@ router.patch('/orders/:id/status', verifyToken, checkAdmin, async (req, res) => 
   }
 });
 
+router.patch('/orders/:id/payment-status', verifyToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { paymentStatus } = req.body;
+    
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        error: "Invalid order ID format"
+      });
+    }
+
+    const order = await collections.orders.findOne({ _id: new ObjectId(id) });
+
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        error: "Order not found"
+      });
+    }
+
+    const result = await collections.orders.updateOne(
+      { _id: new ObjectId(id) },
+      { 
+        $set: { 
+          paymentStatus, 
+          paymentUpdatedAt: new Date() 
+        }
+      }
+    );
+
+    if (result.modifiedCount === 0) {
+      return res.status(400).json({
+        success: false,
+        error: "No changes made"
+      });
+    }
+
+    logger.info(`Payment status updated for order ID: ${id} by admin`);
+    res.json({
+      success: true,
+      message: "Payment status updated successfully"
+    });
+  } catch (error) {
+    logger.error('Error updating payment status:', error);
+    res.status(500).json({
+      success: false,
+      error: "Error updating payment status"
+    });
+  }
+});
+
 // Delete any food item (admin only)
 router.delete('/foods/:id', verifyToken, checkAdmin, async (req, res) => {
   try {
@@ -138,14 +190,12 @@ router.get('/stats', verifyToken, checkAdmin, async (req, res) => {
     const orderCount = await collections.orders.countDocuments();
     const userCount = await collections.users.countDocuments();
     
-    // Get recent orders
     const recentOrders = await collections.orders
       .find()
       .sort({ createdAt: -1 })
       .limit(5)
       .toArray();
     
-    // Calculate total revenue
     const allOrders = await collections.orders.find().toArray();
     const totalRevenue = allOrders.reduce((sum, order) => {
       return sum + (Number(order.totalPrice) || 0);
@@ -190,7 +240,6 @@ router.patch('/users/:email/role', verifyToken, checkAdmin, async (req, res) => 
       });
     }
     
-    // Update role in MongoDB
     const result = await collections.users.updateOne(
       { email },
       { $set: { role, updatedAt: new Date() }}
@@ -315,7 +364,7 @@ router.get('/monthly-revenue', verifyToken, checkAdmin, async (req, res) => {
       
       const date = new Date(order.createdAt);
       const year = date.getFullYear();
-      const month = date.getMonth() + 1; // JavaScript months are 0-indexed
+      const month = date.getMonth() + 1;
       const key = `${year}-${String(month).padStart(2, '0')}`;
       
       if (!monthlyRevenue[key]) {
