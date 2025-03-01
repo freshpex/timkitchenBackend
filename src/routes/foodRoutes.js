@@ -29,22 +29,14 @@ router.post('/addFood', verifyToken, upload.single('foodImage'), uploadToSupabas
             _id: new ObjectId()
         };
 
-        // Validate required fields
-        const requiredFields = ['foodName', 'foodPrice', 'foodCategory', 'foodOrigin'];
+        const requiredFields = ['foodName', 'foodPrice', 'foodQuantity'];
         const missingFields = requiredFields.filter(field => !foodItem[field]);
         
         if (missingFields.length > 0) {
-            logger.warn(`Missing fields in food item: ${missingFields.join(', ')}`);
+            logger.warn(`Missing required fields in food item: ${missingFields.join(', ')}`);
             return res.status(400).json({
                 success: false,
                 error: `Missing required fields: ${missingFields.join(', ')}`
-            });
-        }
-
-        if (!foodItem.foodImage) {
-            return res.status(400).json({
-                success: false,
-                error: 'Food image is required'
             });
         }
 
@@ -133,8 +125,7 @@ router.post('/purchaseFood', verifyToken, foodController.createPurchaseOrder);
 // Update routes
 router.get('/update/:id', verifyToken, foodController.getFoodForUpdate);
 
-// Update the PUT route for food updates
-router.put('/update/:id', verifyToken, async (req, res) => {
+router.put('/update/:id', verifyToken, upload.single('foodImage'), uploadToSupabase, async (req, res) => {
     try {
         const { id } = req.params;
         
@@ -156,9 +147,17 @@ router.put('/update/:id', verifyToken, async (req, res) => {
             });
         }
 
+        const updateData = { ...req.body };
+        
+        if (req.file && req.file.url) {
+            updateData.foodImage = req.file.url;
+        }
+        
+        updateData.updatedAt = new Date();
+
         const result = await collections.foods.updateOne(
             { _id: new ObjectId(id) },
-            { $set: { ...req.body, updatedAt: new Date() } }
+            { $set: updateData }
         );
 
         if (result.modifiedCount === 0) {
@@ -166,7 +165,11 @@ router.put('/update/:id', verifyToken, async (req, res) => {
         }
 
         logger.info(`Food updated successfully: ${id} by ${req.user.email} (${req.user.role || 'user'})`);
-        res.json({ success: true, message: "Food updated successfully" });
+        res.json({ 
+            success: true, 
+            message: "Food updated successfully",
+            imageUrl: req.file?.url
+        });
     } catch (error) {
         logger.error('Error updating food:', error);
         res.status(500).json({ error: "Error updating food" });
