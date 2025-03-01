@@ -268,6 +268,68 @@ router.patch('/foods/:id', async (req, res) => {
   }
 });
 
+// Add new route for payment status
+router.patch('/orders/:id/payment', verifyToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { paymentStatus, transactionRef } = req.body;
+    
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        error: "Invalid order ID format"
+      });
+    }
+
+    const order = await collections.orders.findOne({ _id: new ObjectId(id) });
+
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        error: "Order not found"
+      });
+    }
+
+    // Only the order owner or admin can update payment status
+    if (order.userEmail !== req.user.email && req.user.role !== 'admin') {
+      return res.status(403).json({
+        success: false,
+        error: "Unauthorized: You can only update your own orders"
+      });
+    }
+
+    const result = await collections.orders.updateOne(
+      { _id: new ObjectId(id) },
+      { 
+        $set: { 
+          paymentStatus, 
+          transactionRef,
+          paymentUpdatedAt: new Date() 
+        }
+      }
+    );
+
+    if (result.modifiedCount === 0) {
+      return res.status(400).json({
+        success: false,
+        error: "No changes made"
+      });
+    }
+
+    logger.info(`Payment status updated for order ID: ${id}`);
+    res.json({
+      success: true,
+      message: "Payment status updated successfully"
+    });
+  } catch (error) {
+    logger.error('Error updating payment status:', error);
+    res.status(500).json({
+      success: false,
+      error: "Error updating payment status"
+    });
+  }
+});
+
 // Delete order route
 router.delete('/orders/:id', verifyToken, async (req, res) => {
     try {
