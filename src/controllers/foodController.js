@@ -167,9 +167,12 @@ const createPurchaseOrder = async (req, res) => {
       paymentStatus: req.body.paymentStatus || 'unpaid'
     };
     
-    // Validate required fields
-    const requiredFields = ['buyerName', 'email', 'foodName', 'foodPrice', 
-      'quantity', 'foodId', 'deliveryLocation', 'fullAddress', 'deliveryFee'];
+    // Validate required fields including phone
+    const requiredFields = [
+      'buyerName', 'email', 'foodName', 'foodPrice', 
+      'quantity', 'foodId', 'deliveryLocation', 'fullAddress', 
+      'deliveryFee', 'phone'
+    ];
     
     const missingFields = requiredFields.filter(field => !orderData[field]);
     
@@ -178,6 +181,15 @@ const createPurchaseOrder = async (req, res) => {
       return res.status(400).json({
         success: false,
         error: `Missing required fields: ${missingFields.join(', ')}`
+      });
+    }
+    
+    // Validate phone number format
+    const phoneRegex = /^\+?[0-9\s\-()]{7,15}$/;
+    if (!phoneRegex.test(orderData.phone)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid phone number format'
       });
     }
     

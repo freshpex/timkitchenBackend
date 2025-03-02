@@ -6,9 +6,6 @@ const { errorHandler } = require('./middleware/errorHandler');
 const foodRoutes = require('./routes/foodRoutes');
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
-const adminRoutes = require('./routes/adminRoutes');
-const morgan = require('morgan');
-const printRoutes = require('./debug-routes');
 
 const app = express();
 
@@ -21,7 +18,6 @@ app.use(cors({
     allowedHeaders: ['Content-Type', 'Authorization']
 }));
 app.use(cookieParser());
-app.use(morgan('dev'));
 
 // Request logging
 app.use(requestLogger);
@@ -30,15 +26,11 @@ app.use(requestLogger);
 app.use('/api', foodRoutes);
 app.use('/api', authRoutes);
 app.use('/api', userRoutes);
-app.use('/api/admin', adminRoutes);
 
 // Base route
 app.get('/', (req, res) => {
-    res.send("Tim's Kitchen API is running!");
+    res.send('Restaurant website is running');
 });
-
-// Print routes after they're all defined
-printRoutes(app);
 
 // Error handling
 app.use(errorHandler);

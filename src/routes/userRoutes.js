@@ -7,7 +7,6 @@ const { checkAdmin, loadUserRole } = require('../middleware/checkRole');
 const logger = require('../utils/logger');
 const { upload, uploadToSupabase } = require('../middleware/upload');
 
-// Get current user profile
 router.get('/user/profile', verifyToken, loadUserRole, async (req, res) => {
   try {
     const user = await collections.users.findOne({ email: req.user.email });
@@ -24,8 +23,11 @@ router.get('/user/profile', verifyToken, loadUserRole, async (req, res) => {
       user: {
         email: user.email,
         name: user.name,
+        displayName: user.displayName,
         role: user.role || 'member',
         profileImage: user.profileImage,
+        photoURL: user.photoURL,
+        phone: user.phone,
         createdAt: user.createdAt
       } 
     });
@@ -38,10 +40,118 @@ router.get('/user/profile', verifyToken, loadUserRole, async (req, res) => {
   }
 });
 
-// Create or update user profile
+// Upload profile image
+router.post('/upload-profile-image', upload.single('profileImage'), uploadToSupabase, async (req, res) => {
+  try {
+    if (!req.file) {
+      logger.warn('Profile image upload attempted but no file was provided');
+      return res.status(400).json({
+        success: false,
+        error: 'No image file provided'
+      });
+    }
+    
+    logger.info('Profile image uploaded successfully');
+    res.status(200).json({
+      success: true,
+      imageUrl: req.file.url
+    });
+  } catch (error) {
+    logger.error('Error uploading profile image:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to upload profile image'
+    });
+  }
+});
+
+// Sync user data with backend database
+router.post('/user/sync', verifyToken, async (req, res) => {
+  try {
+    const { email, uid, displayName, photoURL, phone } = req.body;
+    
+    if (!email) {
+      return res.status(400).json({
+        success: false,
+        error: 'Email is required'
+      });
+    }
+    
+    const existingUser = await collections.users.findOne({ email });
+    
+    if (existingUser) {
+      await collections.users.updateOne(
+        { email },
+        { 
+          $set: { 
+            displayName: displayName || existingUser.displayName,
+            photoURL: photoURL || existingUser.photoURL,
+            phone: phone || existingUser.phone,
+            updatedAt: new Date()
+          } 
+        }
+      );
+      
+      logger.info(`User data synced for existing user: ${email}`);
+      return res.status(200).json({
+        success: true,
+        message: 'User data synced successfully'
+      });
+    }
+    
+    // Create new user if not exists
+    const newUser = {
+      email,
+      uid,
+      displayName: displayName || '',
+      photoURL: photoURL || null,
+      phone: phone || null,
+      role: 'member',
+      createdAt: new Date(),
+      updatedAt: new Date()
+    };
+    
+    await collections.users.insertOne(newUser);
+    
+    logger.info(`New user created during sync: ${email} with name: ${displayName}`);
+    res.status(201).json({
+      success: true,
+      message: 'User created and synced successfully'
+    });
+  } catch (error) {
+    logger.error('Error syncing user data:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to sync user data'
+    });
+  }
+});
+
+// Check if user is admin
+router.get('/user/check-admin', verifyToken, loadUserRole, async (req, res) => {
+  try {
+    const user = await collections.users.findOne({ email: req.user.email });
+    
+    res.json({
+      success: true,
+      email: req.user.email,
+      isAdmin: user?.role === 'admin',
+      role: user?.role || 'member',
+      userInDb: !!user
+    });
+  } catch (error) {
+    logger.error(`Error checking admin status: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error checking admin status'
+    });
+  }
+});
+
+// Register route (separate from sync)
 router.post('/register', verifyToken, async (req, res) => {
   try {
-    const { email, name } = req.body;
+    const { email, name, phone } = req.body;
     
     if (!email || !name) {
       return res.status(400).json({ 
@@ -65,6 +175,7 @@ router.post('/register', verifyToken, async (req, res) => {
         { email },
         { $set: { 
           name,
+          phone: phone || existingUser.phone,
           updatedAt: new Date()
         }}
       );
@@ -80,6 +191,7 @@ router.post('/register', verifyToken, async (req, res) => {
     const newUser = {
       email,
       name,
+      phone,
       role: 'member',
       createdAt: new Date(),
       updatedAt: new Date()
@@ -97,55 +209,6 @@ router.post('/register', verifyToken, async (req, res) => {
     res.status(500).json({ 
       success: false, 
       message: 'Error registering user'
-    });
-  }
-});
-
-// Upload profile image
-router.post('/profile-image', verifyToken, upload.single('profileImage'), uploadToSupabase, async (req, res) => {
-  try {
-    if (!req.file || !req.file.url) {
-      return res.status(400).json({
-        success: false,
-        message: 'No image uploaded'
-      });
-    }
-    
-    await collections.users.updateOne(
-      { email: req.user.email },
-      { $set: { profileImage: req.file.url, updatedAt: new Date() }}
-    );
-    
-    res.json({
-      success: true,
-      message: 'Profile image uploaded',
-      imageUrl: req.file.url
-    });
-  } catch (error) {
-    logger.error(`Error uploading profile image: ${error.message}`);
-    res.status(500).json({
-      success: false,
-      message: 'Error uploading profile image'
-    });
-  }
-});
-
-router.get('/user/check-admin', verifyToken, loadUserRole, async (req, res) => {
-  try {
-    const user = await collections.users.findOne({ email: req.user.email });
-    
-    res.json({
-      success: true,
-      email: req.user.email,
-      isAdmin: user?.role === 'admin',
-      role: user?.role || 'member',
-      userInDb: !!user
-    });
-  } catch (error) {
-    logger.error(`Error checking admin status: ${error.message}`);
-    res.status(500).json({
-      success: false,
-      message: 'Error checking admin status'
     });
   }
 });
@@ -209,80 +272,6 @@ router.patch('/admin/users/:email/role', verifyToken, checkAdmin, async (req, re
     res.status(500).json({
       success: false,
       message: 'Error updating user role'
-    });
-  }
-});
-
-// Sync Firebase user with MongoDB database
-router.post('/user/sync', verifyToken, async (req, res) => {
-  try {
-    const { uid, email, displayName } = req.body;
-    if (!email) {
-      return res.status(400).json({
-        success: false,
-        message: 'Email is required for user synchronization'
-      });
-    }
-    
-    if (req.user.email !== email) {
-      return res.status(403).json({
-        success: false,
-        message: 'You can only sync your own account'
-      });
-    }
-    
-    let user = await collections.users.findOne({ 
-      $or: [{ email }, { uid }]
-    });
-    
-    if (user) {
-      const result = await collections.users.updateOne(
-        { email },
-        { 
-          $set: { 
-            uid: uid || user.uid,
-            displayName: displayName || user.displayName,
-            lastLogin: new Date(),
-            updatedAt: new Date()
-          }
-        }
-      );
-      
-      user = await collections.users.findOne({ email });
-      
-      logger.info(`User synced/updated: ${email}`);
-    } else {
-      const newUser = {
-        email,
-        uid,
-        displayName,
-        role: 'member',
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        lastLogin: new Date()
-      };
-      
-      await collections.users.insertOne(newUser);
-      user = newUser;
-      
-      logger.info(`New user created during sync: ${email}`);
-    }
-    
-    res.json({
-      success: true,
-      user: {
-        uid: user.uid,
-        email: user.email,
-        displayName: user.displayName,
-        role: user.role || 'member',
-        createdAt: user.createdAt
-      }
-    });
-  } catch (error) {
-    logger.error(`Error syncing user: ${error.message}`);
-    res.status(500).json({
-      success: false,
-      message: 'Error syncing user data'
     });
   }
 });

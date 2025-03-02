@@ -395,8 +395,26 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
       buyerName,
       email,
       userEmail,
+      phone,
       date
     } = req.body;
+    
+    // Validate phone number is provided
+    if (!phone) {
+      return res.status(400).json({
+        success: false,
+        error: "Phone number is required for delivery coordination"
+      });
+    }
+    
+    // Validate phone number format
+    const phoneRegex = /^\+?[0-9\s\-()]{7,15}$/;
+    if (!phoneRegex.test(phone)) {
+      return res.status(400).json({
+        success: false,
+        error: "Invalid phone number format"
+      });
+    }
     
     if (!items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({
@@ -428,6 +446,7 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
         buyerName,
         email,
         userEmail,
+        phone, // Include phone in each order
         date,
         orderGroupId: orderGroupId.toString(),
         createdAt: new Date(),
