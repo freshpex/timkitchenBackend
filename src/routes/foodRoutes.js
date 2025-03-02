@@ -289,7 +289,6 @@ router.patch('/orders/:id/payment', verifyToken, async (req, res) => {
       });
     }
 
-    // Only the order owner or admin can update payment status
     if (order.userEmail !== req.user.email && req.user.role !== 'admin') {
       return res.status(403).json({
         success: false,
@@ -407,7 +406,6 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
       });
     }
     
-    // Validate phone number format
     const phoneRegex = /^\+?[0-9\s\-()]{7,15}$/;
     if (!phoneRegex.test(phone)) {
       return res.status(400).json({
@@ -446,14 +444,13 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
         buyerName,
         email,
         userEmail,
-        phone, // Include phone in each order
+        phone,
         date,
+        orderReference: `TK-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 1000)}`, // Readable reference
         orderGroupId: orderGroupId.toString(),
         createdAt: new Date(),
-        status: 'pending',
+        status: paymentMethod === 'online' && !paymentStatus ? 'processing' : 'pending',
         paymentStatus: paymentStatus || 'unpaid',
-        paymentMethod,
-        transactionRef
       };
       
       return collections.orders.insertOne(orderData);
@@ -465,6 +462,7 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
     res.status(201).json({
       success: true,
       orderId: orderGroupId,
+      orderReference: `TK-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 1000)}`, // Readable reference for user
       message: `Successfully placed ${items.length} orders`,
     });
     
@@ -473,6 +471,157 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
     res.status(500).json({
       success: false,
       error: "Failed to create bulk order"
+    });
+  }
+});
+
+router.get('/order/track', async (req, res) => {
+  try {
+    const { reference } = req.query;
+    
+    if (!reference) {
+      return res.status(400).json({
+        success: false,
+        error: 'Order reference is required'
+      });
+    }
+    
+    if (reference.startsWith('temp-')) {
+      const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
+      
+      const recentOrders = await collections.orders
+        .find({ 
+          createdAt: { $gte: tenMinutesAgo },
+        })
+        .sort({ createdAt: -1 })
+        .limit(1)
+        .toArray();
+      
+      if (recentOrders.length > 0) {
+        const latestOrder = recentOrders[0];
+        
+        if (latestOrder.orderGroupId) {
+          const orderItems = await collections.orders
+            .find({ orderGroupId: latestOrder.orderGroupId })
+            .toArray();
+          
+          if (orderItems.length > 1) {
+            return res.json({
+              success: true,
+              order: {
+                ...latestOrder,
+                items: orderItems.map(item => ({
+                  foodId: item.foodId,
+                  foodName: item.foodName,
+                  quantity: item.quantity,
+                  price: item.foodPrice,
+                  totalPrice: item.totalPrice,
+                  foodImage: item.foodImage
+                })),
+                subtotal: orderItems.reduce((sum, item) => 
+                  sum + parseFloat(item.totalPrice || 0), 0).toFixed(2),
+                note: "This order was found using your temporary reference ID."
+              }
+            });
+          }
+        }
+        
+        return res.json({
+          success: true,
+          order: {
+            ...latestOrder,
+            note: "This order was found using your temporary reference ID. Remove the temp-  and search again with only the reference number"
+          }
+        });
+      }
+      
+      return res.status(404).json({
+        success: false,
+        error: "Your order is still being processed. Please check again in a moment."
+      });
+    }
+    
+    let order = null;
+    
+    if (ObjectId.isValid(reference)) {
+      order = await collections.orders.findOne({ 
+        _id: new ObjectId(reference)
+      });
+      
+      if (!order) {
+        order = await collections.orders.findOne({
+          orderGroupId: reference
+        });
+        
+        if (order) {
+          const orderItems = await collections.orders
+            .find({ orderGroupId: reference })
+            .toArray();
+          
+          if (orderItems.length > 1) {
+            order = {
+              ...order,
+              items: orderItems.map(item => ({
+                foodId: item.foodId,
+                foodName: item.foodName,
+                quantity: item.quantity,
+                price: item.foodPrice,
+                totalPrice: item.totalPrice,
+                foodImage: item.foodImage
+              })),
+              subtotal: orderItems.reduce((sum, item) => 
+                sum + parseFloat(item.totalPrice || 0), 0).toFixed(2)
+            };
+          }
+        }
+      }
+    }
+    
+    if (!order) {
+      order = await collections.orders.findOne({
+        transactionRef: reference
+      });
+      
+      if (order && order.orderGroupId) {
+        const orderItems = await collections.orders
+          .find({ orderGroupId: order.orderGroupId })
+          .toArray();
+        
+        if (orderItems.length > 1) {
+          order = {
+            ...order,
+            items: orderItems.map(item => ({
+              foodId: item.foodId,
+              foodName: item.foodName,
+              quantity: item.quantity,
+              price: item.foodPrice,
+              totalPrice: item.totalPrice,
+              foodImage: item.foodImage
+            })),
+            subtotal: orderItems.reduce((sum, item) => 
+              sum + parseFloat(item.totalPrice || 0), 0).toFixed(2)
+          };
+        }
+      }
+    }
+    
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        error: 'Order not found'
+      });
+    }
+    
+    res.json({
+      success: true,
+      order
+    });
+    
+  } catch (error) {
+    logger.error('Error tracking order:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Error tracking order'
     });
   }
 });
