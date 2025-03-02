@@ -398,8 +398,10 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
       date
     } = req.body;
     
-    // Validate phone number is provided
+    logger.info(`Received bulk order: ${JSON.stringify(req.body, null, 2)}`);
+    
     if (!phone) {
+      logger.warn('Bulk order rejected: Missing phone number');
       return res.status(400).json({
         success: false,
         error: "Phone number is required for delivery coordination"
@@ -408,6 +410,7 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
     
     const phoneRegex = /^\+?[0-9\s\-()]{7,15}$/;
     if (!phoneRegex.test(phone)) {
+      logger.warn(`Bulk order rejected: Invalid phone number format: ${phone}`);
       return res.status(400).json({
         success: false,
         error: "Invalid phone number format"
@@ -415,6 +418,7 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
     }
     
     if (!items || !Array.isArray(items) || items.length === 0) {
+      logger.warn('Bulk order rejected: No items provided');
       return res.status(400).json({
         success: false,
         error: "No items provided for order"
@@ -422,9 +426,22 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
     }
     
     if (!deliveryLocation || !fullAddress) {
+      logger.warn('Bulk order rejected: Missing delivery information');
       return res.status(400).json({
         success: false,
         error: "Delivery information is required"
+      });
+    }
+
+    const invalidItems = items.filter(item => 
+      !item.foodId || !item.foodName || !item.quantity || !item.price || !item.totalPrice
+    );
+    
+    if (invalidItems.length > 0) {
+      logger.warn(`Bulk order rejected: Invalid items: ${JSON.stringify(invalidItems)}`);
+      return res.status(400).json({
+        success: false,
+        error: "One or more items are missing required fields"
       });
     }
     
@@ -470,7 +487,8 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
     logger.error('Error creating bulk order:', error);
     res.status(500).json({
       success: false,
-      error: "Failed to create bulk order"
+      error: "Failed to create bulk order",
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 });
@@ -478,6 +496,7 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
 router.get('/order/track', async (req, res) => {
   try {
     const { reference } = req.query;
+    logger.info(`Tracking order with reference: ${reference}`);
     
     if (!reference) {
       return res.status(400).json({
@@ -486,62 +505,8 @@ router.get('/order/track', async (req, res) => {
       });
     }
     
-    if (reference.startsWith('temp-')) {
-      const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
-      
-      const recentOrders = await collections.orders
-        .find({ 
-          createdAt: { $gte: tenMinutesAgo },
-        })
-        .sort({ createdAt: -1 })
-        .limit(1)
-        .toArray();
-      
-      if (recentOrders.length > 0) {
-        const latestOrder = recentOrders[0];
-        
-        if (latestOrder.orderGroupId) {
-          const orderItems = await collections.orders
-            .find({ orderGroupId: latestOrder.orderGroupId })
-            .toArray();
-          
-          if (orderItems.length > 1) {
-            return res.json({
-              success: true,
-              order: {
-                ...latestOrder,
-                items: orderItems.map(item => ({
-                  foodId: item.foodId,
-                  foodName: item.foodName,
-                  quantity: item.quantity,
-                  price: item.foodPrice,
-                  totalPrice: item.totalPrice,
-                  foodImage: item.foodImage
-                })),
-                subtotal: orderItems.reduce((sum, item) => 
-                  sum + parseFloat(item.totalPrice || 0), 0).toFixed(2),
-                note: "This order was found using your temporary reference ID."
-              }
-            });
-          }
-        }
-        
-        return res.json({
-          success: true,
-          order: {
-            ...latestOrder,
-            note: "This order was found using your temporary reference ID. Remove the temp-  and search again with only the reference number"
-          }
-        });
-      }
-      
-      return res.status(404).json({
-        success: false,
-        error: "Your order is still being processed. Please check again in a moment."
-      });
-    }
-    
     let order = null;
+    let orderItems = [];
     
     if (ObjectId.isValid(reference)) {
       order = await collections.orders.findOne({ 
@@ -549,30 +514,12 @@ router.get('/order/track', async (req, res) => {
       });
       
       if (!order) {
-        order = await collections.orders.findOne({
+        orderItems = await collections.orders.find({
           orderGroupId: reference
-        });
+        }).toArray();
         
-        if (order) {
-          const orderItems = await collections.orders
-            .find({ orderGroupId: reference })
-            .toArray();
-          
-          if (orderItems.length > 1) {
-            order = {
-              ...order,
-              items: orderItems.map(item => ({
-                foodId: item.foodId,
-                foodName: item.foodName,
-                quantity: item.quantity,
-                price: item.foodPrice,
-                totalPrice: item.totalPrice,
-                foodImage: item.foodImage
-              })),
-              subtotal: orderItems.reduce((sum, item) => 
-                sum + parseFloat(item.totalPrice || 0), 0).toFixed(2)
-            };
-          }
+        if (orderItems.length > 0) {
+          order = orderItems[0];
         }
       }
     }
@@ -583,35 +530,54 @@ router.get('/order/track', async (req, res) => {
       });
       
       if (order && order.orderGroupId) {
-        const orderItems = await collections.orders
-          .find({ orderGroupId: order.orderGroupId })
-          .toArray();
-        
-        if (orderItems.length > 1) {
-          order = {
-            ...order,
-            items: orderItems.map(item => ({
-              foodId: item.foodId,
-              foodName: item.foodName,
-              quantity: item.quantity,
-              price: item.foodPrice,
-              totalPrice: item.totalPrice,
-              foodImage: item.foodImage
-            })),
-            subtotal: orderItems.reduce((sum, item) => 
-              sum + parseFloat(item.totalPrice || 0), 0).toFixed(2)
-          };
-        }
+        orderItems = await collections.orders.find({
+          orderGroupId: order.orderGroupId
+        }).toArray();
       }
     }
     
     if (!order) {
+      order = await collections.orders.findOne({
+        orderReference: reference
+      });
+      
+      if (order && order.orderGroupId) {
+        orderItems = await collections.orders.find({
+          orderGroupId: order.orderGroupId
+        }).toArray();
+      }
+    }
+    
+    if (!order) {
+      logger.warn(`No order found with reference: ${reference}`);
       return res.status(404).json({
         success: false,
         error: 'Order not found'
       });
     }
     
+    if (orderItems.length > 1) {
+      const subtotal = orderItems.reduce((sum, item) => 
+        sum + parseFloat(item.totalPrice || 0), 0);
+      
+      order = {
+        ...order,
+        items: orderItems.map(item => ({
+          foodId: item.foodId,
+          foodName: item.foodName,
+          quantity: item.quantity,
+          price: item.foodPrice,
+          totalPrice: item.totalPrice,
+          foodImage: item.foodImage,
+          status: item.status
+        })),
+        subtotal: subtotal.toFixed(2),
+        isGroupOrder: true,
+        orderCount: orderItems.length
+      };
+    }
+    
+    logger.info(`Order found: ${order._id}, status: ${order.status}`);
     res.json({
       success: true,
       order

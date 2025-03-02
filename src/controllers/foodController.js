@@ -51,12 +51,6 @@ const getFoodById = async (req, res) => {
 
 const addFood = async (req, res) => {
   try {
-    if (!req.user || req.user.role !== 'admin') {
-      return res.status(403).json({ 
-        error: "Unauthorized: Only admins can add food items"
-      });
-    }
-
     const foodItem = req.body;
     
     // Add validation if needed
@@ -160,57 +154,18 @@ const getPurchaseOrders = async (req, res) => {
 
 const createPurchaseOrder = async (req, res) => {
   try {
-    const orderData = {
+    const order = {
       ...req.body,
       createdAt: new Date(),
-      status: 'pending',
-      paymentStatus: req.body.paymentStatus || 'unpaid'
+      status: 'pending'
     };
-    
-    // Validate required fields including phone
-    const requiredFields = [
-      'buyerName', 'email', 'foodName', 'foodPrice', 
-      'quantity', 'foodId', 'deliveryLocation', 'fullAddress', 
-      'deliveryFee', 'phone'
-    ];
-    
-    const missingFields = requiredFields.filter(field => !orderData[field]);
-    
-    if (missingFields.length > 0) {
-      logger.warn(`Missing required order fields: ${missingFields.join(', ')}`);
-      return res.status(400).json({
-        success: false,
-        error: `Missing required fields: ${missingFields.join(', ')}`
-      });
-    }
-    
-    // Validate phone number format
-    const phoneRegex = /^\+?[0-9\s\-()]{7,15}$/;
-    if (!phoneRegex.test(orderData.phone)) {
-      return res.status(400).json({
-        success: false,
-        error: 'Invalid phone number format'
-      });
-    }
-    
-    const result = await collections.orders.insertOne(orderData);
-    
-    if (result.insertedId) {
-      logger.info(`New order created with ID: ${result.insertedId}`);
-      res.status(201).json({
-        success: true,
-        orderId: result.insertedId,
-        message: 'Order created successfully'
-      });
-    } else {
-      throw new Error('Insert operation failed');
-    }
-  } catch (error) {
-    logger.error('Error creating purchase order:', error);
-    res.status(500).json({ 
-      success: false, 
-      error: "Error creating purchase order" 
+    const result = await collections.orders.insertOne(order);
+    res.status(201).json({
+      success: true,
+      orderId: result.insertedId
     });
+  } catch (error) {
+    res.status(500).json({ error: "Error creating purchase order" });
   }
 };
 
@@ -228,10 +183,9 @@ const getFoodForUpdate = async (req, res) => {
       return res.status(404).json({ error: "Food not found" });
     }
 
-    if (food.email !== req.user.email && req.user.role !== 'admin') {
-      return res.status(403).json({ 
-        error: "Unauthorized: You can only update your own foods unless you're an admin" 
-      });
+    // Verify ownership
+    if (food.email !== req.user.email) {
+      return res.status(403).json({ error: "Unauthorized: You can only update your own foods" });
     }
 
     res.json(food);
@@ -267,60 +221,6 @@ const getTopFoodById = async (req, res) => {
   }
 };
 
-const updatePaymentStatus = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { paymentStatus, transactionRef } = req.body;
-    
-    if (!ObjectId.isValid(id)) {
-      return res.status(400).json({ 
-        success: false, 
-        error: "Invalid order ID format" 
-      });
-    }
-    
-    const order = await collections.orders.findOne({
-      _id: new ObjectId(id)
-    });
-
-    if (!order) {
-      return res.status(404).json({ 
-        success: false, 
-        error: "Order not found" 
-      });
-    }
-    
-    // Update payment status
-    const result = await collections.orders.updateOne(
-      { _id: new ObjectId(id) },
-      { $set: { 
-        paymentStatus: paymentStatus,
-        paymentUpdatedAt: new Date(),
-        transactionRef: transactionRef || null
-      }}
-    );
-
-    if (result.modifiedCount === 0) {
-      return res.status(400).json({
-        success: false,
-        error: "No changes made"
-      });
-    }
-
-    logger.info(`Payment status updated for order ID: ${id}`);
-    res.json({
-      success: true,
-      message: "Payment status updated successfully"
-    });
-  } catch (error) {
-    logger.error('Error updating payment status:', error);
-    res.status(500).json({
-      success: false,
-      error: "Error updating payment status"
-    });
-  }
-};
-
 module.exports = {
   getFoods,
   getFoodById,
@@ -333,6 +233,5 @@ module.exports = {
   getPurchaseOrders,
   createPurchaseOrder,
   getFoodForUpdate,
-  getTopFoodById,
-  updatePaymentStatus
+  getTopFoodById
 };
