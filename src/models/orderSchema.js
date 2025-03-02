@@ -46,7 +46,6 @@ const orderSchema = new mongoose.Schema({
     type: Date,
     default: Date.now
   },
-  // New fields
   deliveryLocation: {
     type: String,
     enum: ['emaudo', 'town', 'village'],
@@ -69,7 +68,16 @@ const orderSchema = new mongoose.Schema({
     type: String,
     enum: ['pending', 'preparing', 'ready', 'delivered', 'cancelled'],
     default: 'pending'
-  }
+  },
+  paymentMethod: {
+    type: String,
+    enum: ['online', 'whatsapp', 'cash'],
+    default: 'online'
+  },
+  transactionRef: String,
+  orderGroupId: String,
+  paymentUpdatedAt: Date,
+  customerNote: String
 });
 
 module.exports = orderSchema;

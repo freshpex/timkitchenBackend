@@ -268,7 +268,6 @@ router.patch('/foods/:id', async (req, res) => {
   }
 });
 
-// Add new route for payment status
 router.patch('/orders/:id/payment', verifyToken, async (req, res) => {
   try {
     const { id } = req.params;
@@ -379,6 +378,84 @@ router.delete('/orders/:id', verifyToken, async (req, res) => {
             error: "Error deleting order"
         });
     }
+});
+
+router.post('/bulk-order', verifyToken, async (req, res) => {
+  try {
+    const { 
+      items, 
+      deliveryLocation, 
+      deliveryFee, 
+      fullAddress, 
+      subtotal,
+      total,
+      paymentMethod,
+      paymentStatus,
+      transactionRef,
+      buyerName,
+      email,
+      userEmail,
+      date
+    } = req.body;
+    
+    if (!items || !Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: "No items provided for order"
+      });
+    }
+    
+    if (!deliveryLocation || !fullAddress) {
+      return res.status(400).json({
+        success: false,
+        error: "Delivery information is required"
+      });
+    }
+    
+    const orderGroupId = new ObjectId();
+    
+    const orderPromises = items.map(item => {
+      const orderData = {
+        foodId: item.foodId,
+        foodName: item.foodName,
+        foodPrice: item.price,
+        foodImage: item.foodImage,
+        quantity: item.quantity,
+        totalPrice: item.totalPrice,
+        deliveryLocation,
+        deliveryFee: item.quantity === 1 ? deliveryFee : 0,
+        fullAddress,
+        buyerName,
+        email,
+        userEmail,
+        date,
+        orderGroupId: orderGroupId.toString(),
+        createdAt: new Date(),
+        status: 'pending',
+        paymentStatus: paymentStatus || 'unpaid',
+        paymentMethod,
+        transactionRef
+      };
+      
+      return collections.orders.insertOne(orderData);
+    });
+    
+    await Promise.all(orderPromises);
+    
+    logger.info(`Bulk order created with ${items.length} items. Group ID: ${orderGroupId}`);
+    res.status(201).json({
+      success: true,
+      orderId: orderGroupId,
+      message: `Successfully placed ${items.length} orders`,
+    });
+    
+  } catch (error) {
+    logger.error('Error creating bulk order:', error);
+    res.status(500).json({
+      success: false,
+      error: "Failed to create bulk order"
+    });
+  }
 });
 
 module.exports = router;
