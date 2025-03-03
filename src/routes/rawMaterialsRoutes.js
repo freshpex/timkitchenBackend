@@ -58,7 +58,6 @@ router.get('/raw-materials', verifyToken, checkStaff, async (req, res) => {
         materialsQuery = materialsQuery.sort({ [field]: sortDirection });
       }
     } else {
-      // Default sort by name
       materialsQuery = materialsQuery.sort({ name: 1 });
     }
 
@@ -140,13 +139,13 @@ router.post('/raw-materials', verifyToken, checkStaff, async (req, res) => {
       });
     }
     
-    // Ensure numeric fields are numbers
     if (materialData.quantity) materialData.quantity = Number(materialData.quantity);
     if (materialData.cost) materialData.cost = Number(materialData.cost);
     if (materialData.minStockLevel) materialData.minStockLevel = Number(materialData.minStockLevel);
     
-    // Insert material
     const result = await collections.rawMaterials.insertOne(materialData);
+    
+    const insertedMaterial = await collections.rawMaterials.findOne({ _id: result.insertedId });
     
     // Log activity
     await logStaffActivity(req, req.user, 'raw_material_added', {
@@ -161,7 +160,8 @@ router.post('/raw-materials', verifyToken, checkStaff, async (req, res) => {
     res.status(201).json({
       success: true,
       message: 'Material added successfully',
-      materialId: result.insertedId
+      materialId: result.insertedId,
+      material: insertedMaterial
     });
   } catch (error) {
     logger.error(`Error adding raw material: ${error.message}`);
@@ -191,7 +191,6 @@ router.put('/raw-materials/:id', verifyToken, checkStaff, async (req, res) => {
       updatedBy: req.user.email
     };
     
-    // Remove fields that shouldn't be updated
     delete updateData._id;
     delete updateData.createdAt;
     delete updateData.createdBy;
@@ -274,7 +273,6 @@ router.patch('/raw-materials/:id/quantity', verifyToken, checkStaff, async (req,
     let updatedQuantity;
     let changeDescription;
     
-    // Either set new quantity directly or adjust by a relative amount
     if (newQuantity !== undefined) {
       updatedQuantity = Number(newQuantity);
       changeDescription = `Set from ${originalMaterial.quantity} to ${updatedQuantity}`;
@@ -288,7 +286,6 @@ router.patch('/raw-materials/:id/quantity', verifyToken, checkStaff, async (req,
       });
     }
     
-    // Update status if quantity is now zero
     let statusUpdate = {};
     if (updatedQuantity === 0 && originalMaterial.status !== 'discontinued') {
       statusUpdate = { status: 'depleted' };
