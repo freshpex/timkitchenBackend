@@ -47,40 +47,44 @@ const checkAdmin = async (req, res, next) => {
 
 const checkStaff = async (req, res, next) => {
   try {
+    const staffRoles = ['admin', 'manager', 'chef', 'cashier'];
+    
     if (!req.user || !req.user.email) {
-      logger.warn('No user in request for staff check');
+      logger.warn('Staff route accessed without user information');
       return res.status(401).json({
         success: false,
-        message: 'Unauthorized'
+        message: 'Authentication required'
       });
     }
 
     const user = await collections.users.findOne({ email: req.user.email });
+    
     if (!user) {
-      logger.warn(`User not found in DB for staff check: ${req.user.email}`);
-      return res.status(403).json({
+      logger.warn(`User not found in database: ${req.user.email}`);
+      return res.status(404).json({
         success: false,
         message: 'User not found'
       });
     }
-
-    req.userRole = user.role || 'member';
     
-    if (isStaff(user.role)) {
-      await logStaffActivity(req, user, 'page_access');
-      next();
-    } else {
-      logger.warn(`Non-staff access attempt: ${req.user.email}, role: ${user.role}`);
+    if (!staffRoles.includes(user.role)) {
+      logger.warn(`Non-staff access attempt: ${user.email}, role: ${user.role}`);
       return res.status(403).json({
         success: false,
-        message: 'Forbidden: Requires staff privileges'
+        message: 'Access denied. Staff permissions required.'
       });
     }
+
+    // Make user role available to the next middleware
+    req.user.role = user.role;
+    logger.info(`Staff access granted: ${user.email} (${user.role})`);
+    
+    next();
   } catch (error) {
-    logger.error(`Error in checkStaff middleware: ${error.message}`);
-    return res.status(500).json({
+    logger.error(`Staff authorization error: ${error.message}`);
+    res.status(500).json({
       success: false,
-      message: 'Server error while checking staff role'
+      message: 'Server error during authorization'
     });
   }
 };

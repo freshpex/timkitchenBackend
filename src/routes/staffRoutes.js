@@ -268,4 +268,216 @@ router.get('/activity', verifyToken, checkStaff, async (req, res) => {
   }
 });
 
+// Get all foods (staff access)
+router.get('/foods', verifyToken, checkStaff, async (req, res) => {
+  try {
+    await logStaffActivity(req, req.user, 'foods_viewed');
+    
+    const foods = await collections.foods.find().toArray();
+    
+    res.json({
+      success: true,
+      count: foods.length,
+      foods
+    });
+  } catch (error) {
+    logger.error(`Error fetching foods for staff: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching foods',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// Get all orders (staff access)
+router.get('/orders', verifyToken, checkStaff, async (req, res) => {
+  try {
+    await logStaffActivity(req, req.user, 'orders_viewed');
+    
+    // Get all orders
+    const orders = await collections.orders.find().toArray();
+    
+    res.json({
+      success: true,
+      count: orders.length,
+      orders
+    });
+  } catch (error) {
+    logger.error(`Error fetching orders for staff: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching orders',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// Update order status (staff access)
+router.patch('/orders/:id/status', verifyToken, checkStaff, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+    
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid order ID format'
+      });
+    }
+    
+    if (!status || !['pending', 'preparing', 'ready', 'delivered', 'cancelled'].includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid status value'
+      });
+    }
+    
+    const order = await collections.orders.findOne({ _id: new ObjectId(id) });
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        message: 'Order not found'
+      });
+    }
+    
+    const oldStatus = order.status;
+    
+    const result = await collections.orders.updateOne(
+      { _id: new ObjectId(id) },
+      { $set: { 
+        status,
+        updatedAt: new Date(),
+        updatedBy: req.user.email
+      }}
+    );
+    
+    if (result.matchedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Order not found'
+      });
+    }
+    
+    // Log the activity with details about the order and status change
+    await logStaffActivity(req, req.user, 'order_status_updated', {
+      orderId: id,
+      oldStatus,
+      newStatus: status,
+      orderDetails: {
+        reference: order.orderReference,
+        customer: order.buyerName,
+        items: order.foodName,
+        total: order.totalPrice
+      }
+    });
+    
+    logger.info(`Order status updated by staff: ${id} -> ${status} by ${req.user.email} (${req.user.role})`);
+    res.json({
+      success: true,
+      message: 'Order status updated successfully'
+    });
+  } catch (error) {
+    logger.error(`Error updating order status by staff: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error updating order status',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// Create order (staff access)
+router.post('/create-order', verifyToken, checkStaff, async (req, res) => {
+  try {
+    const { generateOrderReference } = require('../utils/orderUtils');
+    
+    const orderData = {
+      ...req.body,
+      createdAt: new Date(),
+      createdBy: req.user.email,
+      orderReference: generateOrderReference(),
+      updatedAt: new Date()
+    };
+    
+    // Modify required fields validation
+    const requiredFields = ['buyerName', 'foodId', 'foodName', 'foodPrice', 'quantity', 'deliveryLocation', 'paymentStatus'];
+    const missingFields = requiredFields.filter(field => !orderData[field]);
+    
+    if (missingFields.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `Missing required fields: ${missingFields.join(', ')}`
+      });
+    }
+    
+    if (!orderData.email) {
+      orderData.email = 'walk-in@timskitchen.com';
+      orderData.userEmail = 'walk-in@timskitchen.com';
+    }
+
+    if (!orderData.fullAddress && orderData.deliveryLocation === 'restaurant') {
+      orderData.fullAddress = 'Dining at restaurant';
+    } else if (!orderData.fullAddress) {
+      orderData.fullAddress = 'Address not provided';
+    }
+    
+    if (orderData.foodId && orderData.quantity && orderData.paymentStatus === 'paid') {
+      try {
+        const food = await collections.foods.findOne({ _id: new ObjectId(orderData.foodId) });
+        
+        if (food) {
+          const currentQuantity = parseInt(food.foodQuantity) || 0;
+          const orderQuantity = parseInt(orderData.quantity) || 0;
+          const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+          
+          await collections.foods.updateOne(
+            { _id: new ObjectId(orderData.foodId) },
+            { $set: {
+              foodQuantity: newQuantity.toString(),
+              updatedAt: new Date(),
+              orderCount: (parseInt(food.orderCount) || 0) + 1
+            }}
+          );
+          
+          logger.info(`Updated inventory for ${food.foodName}: ${currentQuantity} → ${newQuantity} after staff order`);
+        }
+      } catch (inventoryError) {
+        logger.error(`Error updating inventory: ${inventoryError.message}`);
+      }
+    }
+    
+    const result = await collections.orders.insertOne(orderData);
+    
+    if (!result.insertedId) {
+      throw new Error('Failed to create order');
+    }
+    
+    await logStaffActivity(req, req.user, 'order_created', {
+      orderId: result.insertedId.toString(),
+      orderReference: orderData.orderReference,
+      customerName: orderData.buyerName,
+      totalAmount: orderData.totalPrice
+    });
+    
+    // Get the complete order with generated ID
+    const order = await collections.orders.findOne({ _id: result.insertedId });
+    
+    logger.info(`Order created by staff (${req.user.email}) for ${orderData.buyerName}`);
+    res.status(201).json({
+      success: true,
+      message: 'Order created successfully',
+      order
+    });
+    
+  } catch (error) {
+    logger.error(`Error creating order by staff: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error creating order',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
 module.exports = router;
