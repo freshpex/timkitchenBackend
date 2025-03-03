@@ -9,7 +9,6 @@ const logger = require('../utils/logger');
 // Get all raw materials
 router.get('/raw-materials', verifyToken, checkStaff, async (req, res) => {
   try {
-    // Ensure collection exists
     if (!collections.rawMaterials) {
       logger.error('Raw materials collection is not initialized');
       return res.status(500).json({
@@ -18,15 +17,13 @@ router.get('/raw-materials', verifyToken, checkStaff, async (req, res) => {
       });
     }
 
-    // Log the access
     try {
       await logStaffActivity(req, req.user, 'raw_materials_viewed');
     } catch (logError) {
       logger.warn(`Failed to log raw materials access: ${logError.message}`);
     }
 
-    // Get filters from query string
-    const { search, sort, status, lowStock } = req.query;
+    const { search, sort, status, lowStock, startDate, endDate } = req.query;
     
     // Build query
     let query = {};
@@ -46,6 +43,22 @@ router.get('/raw-materials', verifyToken, checkStaff, async (req, res) => {
       query.$expr = { $lte: ["$quantity", "$minStockLevel"] };
     }
 
+    if (startDate || endDate) {
+      query.createdAt = {};
+      
+      if (startDate) {
+        const startDateObj = new Date(startDate);
+        startDateObj.setHours(0, 0, 0, 0);
+        query.createdAt.$gte = startDateObj;
+      }
+      
+      if (endDate) {
+        const endDateObj = new Date(endDate);
+        endDateObj.setHours(23, 59, 59, 999);
+        query.createdAt.$lte = endDateObj;
+      }
+    }
+
     // Execute query
     let materialsQuery = collections.rawMaterials.find(query);
     
@@ -54,10 +67,11 @@ router.get('/raw-materials', verifyToken, checkStaff, async (req, res) => {
       const [field, direction] = sort.split(':');
       const sortDirection = direction === 'desc' ? -1 : 1;
       
-      if (['name', 'quantity', 'supplier', 'createdAt', 'updatedAt'].includes(field)) {
+      if (['name', 'quantity', 'supplier', 'createdAt', 'updatedAt', 'cost'].includes(field)) {
         materialsQuery = materialsQuery.sort({ [field]: sortDirection });
       }
     } else {
+      // Default sort by name
       materialsQuery = materialsQuery.sort({ name: 1 });
     }
 
@@ -71,7 +85,13 @@ router.get('/raw-materials', verifyToken, checkStaff, async (req, res) => {
       success: true,
       count: materials.length,
       lowStockCount,
-      materials
+      materials,
+      filters: {
+        date: startDate || endDate ? {
+          startDate: startDate || null,
+          endDate: endDate || null
+        } : null
+      }
     });
   } catch (error) {
     logger.error(`Error fetching raw materials: ${error.message}`);
