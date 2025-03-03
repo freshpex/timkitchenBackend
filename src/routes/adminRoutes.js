@@ -6,6 +6,13 @@ const verifyToken = require('../middleware/verifyToken');
 const { checkAdmin } = require('../middleware/checkRole');
 const logger = require('../utils/logger');
 
+// Helper function to generate order reference
+const generateOrderReference = () => {
+  const timestamp = new Date().getTime().toString().slice(-6);
+  const random = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
+  return `TK${timestamp}${random}`;
+};
+
 // Get all orders (admin only)
 router.get('/orders', verifyToken, checkAdmin, async (req, res) => {
   try {
@@ -103,43 +110,16 @@ router.patch('/orders/:id/payment-status', verifyToken, async (req, res) => {
       paymentUpdatedAt: new Date() 
     };
     
-    if (becomingPaid) {
+    // Automatically update status to preparing if payment status changes to paid
+    if (becomingPaid && order.status === 'pending') {
       updateData.status = 'preparing';
-      logger.info(`Order ${id} status updated to "preparing" after admin marked payment as paid`);
+      logger.info(`Order ${id} status automatically updated to "preparing" after payment marked as paid`);
     }
 
     const result = await collections.orders.updateOne(
       { _id: new ObjectId(id) },
       { $set: updateData }
     );
-
-    if (becomingPaid && order.orderGroupId) {
-      await collections.orders.updateMany(
-        { orderGroupId: order.orderGroupId },
-        { $set: { 
-          paymentStatus: 'paid', 
-          status: 'preparing',
-          paymentUpdatedAt: new Date() 
-        }}
-      );
-      logger.info(`Admin updated all orders in group ${order.orderGroupId} to paid and preparing status`);
-    }
-
-    if (becomingPaid) {
-      try {
-        if (order.orderGroupId) {
-          const groupOrders = await collections.orders.find({ orderGroupId: order.orderGroupId }).toArray();
-          
-          for (const groupOrder of groupOrders) {
-            await updateInventoryForPaidOrder(groupOrder);
-          }
-        } else {
-          await updateInventoryForPaidOrder(order);
-        }
-      } catch (inventoryError) {
-        logger.error(`Error updating inventory after admin payment update: ${inventoryError.message}`);
-      }
-    }
 
     if (result.modifiedCount === 0) {
       return res.status(400).json({
@@ -151,7 +131,8 @@ router.patch('/orders/:id/payment-status', verifyToken, async (req, res) => {
     logger.info(`Payment status updated by admin for order ID: ${id}`);
     res.json({
       success: true,
-      message: "Payment status updated successfully"
+      message: "Payment status updated successfully",
+      statusUpdated: becomingPaid && order.status === 'pending'
     });
   } catch (error) {
     logger.error('Error updating payment status:', error);
@@ -418,6 +399,92 @@ router.get('/monthly-revenue', verifyToken, checkAdmin, async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Error calculating monthly revenue'
+    });
+  }
+});
+
+// Add manual order (admin only)
+router.post('/create-order', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const orderData = {
+      ...req.body,
+      createdAt: new Date(),
+      createdBy: req.user.email,
+      orderReference: generateOrderReference(),
+      updatedAt: new Date()
+    };
+    
+    // Modify required fields validation
+    const requiredFields = ['buyerName', 'foodId', 'foodName', 'foodPrice', 'quantity', 'phone', 'deliveryLocation', 'paymentStatus', 'paymentMethod', 'status'];
+    const missingFields = requiredFields.filter(field => !orderData[field]);
+    
+    if (missingFields.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `Missing required fields: ${missingFields.join(', ')}`
+      });
+    }
+    
+    // If email is not provided, use a placeholder
+    if (!orderData.email) {
+      orderData.email = 'guest@timskitchen.com';
+      orderData.userEmail = 'guest@timskitchen.com';
+    }
+    
+    // If address is not provided and location is restaurant, use a default
+    if (!orderData.fullAddress && orderData.deliveryLocation === 'restaurant') {
+      orderData.fullAddress = 'Dining at restaurant';
+    } else if (!orderData.fullAddress) {
+      orderData.fullAddress = 'Address not provided';
+    }
+    
+    if (orderData.foodId && orderData.quantity && orderData.paymentStatus === 'paid') {
+      try {
+        const food = await collections.foods.findOne({ _id: new ObjectId(orderData.foodId) });
+        
+        if (food) {
+          const currentQuantity = parseInt(food.foodQuantity) || 0;
+          const orderQuantity = parseInt(orderData.quantity) || 0;
+          const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+          
+          await collections.foods.updateOne(
+            { _id: new ObjectId(orderData.foodId) },
+            { $set: {
+              foodQuantity: newQuantity.toString(),
+              updatedAt: new Date(),
+              orderCount: (parseInt(food.orderCount) || 0) + 1
+            }}
+          );
+          
+          logger.info(`Updated inventory for ${food.foodName}: ${currentQuantity} → ${newQuantity} after manual order`);
+        }
+      } catch (inventoryError) {
+        logger.error(`Error updating inventory during manual order creation: ${inventoryError.message}`);
+      }
+    }
+    
+    const result = await collections.orders.insertOne(orderData);
+    
+    if (!result.insertedId) {
+      throw new Error('Failed to create order');
+    }
+    
+    // Get the complete order with generated ID
+    const order = await collections.orders.findOne({ _id: result.insertedId });
+    
+    logger.info(`Manual order created by admin (${req.user.email}) for ${orderData.buyerName}`);
+    res.status(201).json({
+      success: true,
+      message: 'Order created successfully',
+      order
+    });
+    
+  } catch (error) {
+    logger.error(`Error creating manual order: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error creating order',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 });
