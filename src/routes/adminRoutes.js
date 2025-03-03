@@ -110,7 +110,6 @@ router.patch('/orders/:id/payment-status', verifyToken, async (req, res) => {
       paymentUpdatedAt: new Date() 
     };
     
-    // Automatically update status to preparing if payment status changes to paid
     if (becomingPaid && order.status === 'pending') {
       updateData.status = 'preparing';
       logger.info(`Order ${id} status automatically updated to "preparing" after payment marked as paid`);
@@ -139,6 +138,36 @@ router.patch('/orders/:id/payment-status', verifyToken, async (req, res) => {
     res.status(500).json({
       success: false,
       error: "Error updating payment status"
+    });
+  }
+});
+
+router.delete('/orders', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const totalOrders = await collections.orders.countDocuments();
+    
+    if (totalOrders === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'No orders found to delete'
+      });
+    }
+    
+    const result = await collections.orders.deleteMany({});
+    
+    logger.warn(`Admin ${req.user.email} deleted ALL orders (${result.deletedCount} records)`);
+    
+    res.json({
+      success: true,
+      message: `All orders deleted successfully (${result.deletedCount} records)`,
+      deletedCount: result.deletedCount
+    });
+  } catch (error) {
+    logger.error(`Error deleting all orders: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error deleting orders',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 });
