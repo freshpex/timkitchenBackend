@@ -1,0 +1,647 @@
+const express = require('express');
+const router = express.Router();
+const { ObjectId } = require('mongodb');
+const { collections } = require('../config/database');
+const verifyToken = require('../middleware/verifyToken');
+const { checkAdmin } = require('../middleware/checkRole');
+const logger = require('../utils/logger');
+
+// Get daily sales data with optional date filtering
+router.get('/daily-sales', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { startDate, endDate } = req.query;
+    
+    const endDateObj = endDate ? new Date(endDate) : new Date();
+    endDateObj.setHours(23, 59, 59, 999);
+
+    let startDateObj;
+    if (startDate) {
+      startDateObj = new Date(startDate);
+      startDateObj.setHours(0, 0, 0, 0);
+    } else {
+      startDateObj = new Date();
+      startDateObj.setDate(endDateObj.getDate() - 7);
+      startDateObj.setHours(0, 0, 0, 0);
+    }
+    
+    logger.info(`Fetching daily sales from ${startDateObj.toISOString()} to ${endDateObj.toISOString()}`);
+    
+    const orders = await collections.orders.find({
+      createdAt: { 
+        $gte: startDateObj,
+        $lte: endDateObj
+      },
+      
+      paymentStatus: 'paid'
+    }).toArray();
+    
+    const salesByDate = {};
+    
+    orders.forEach(order => {
+      const orderDate = new Date(order.createdAt);
+      const dateKey = orderDate.toISOString().split('T')[0];
+      
+      if (!salesByDate[dateKey]) {
+        salesByDate[dateKey] = {
+          date: dateKey,
+          itemCount: 0,
+          orderCount: 0,
+          revenue: 0
+        };
+      }
+      
+      salesByDate[dateKey].itemCount += parseInt(order.quantity) || 1;
+      salesByDate[dateKey].orderCount += 1;
+      salesByDate[dateKey].revenue += parseFloat(order.totalPrice) || 0;
+    });
+    
+    const dailySales = Object.values(salesByDate).sort((a, b) => 
+      new Date(a.date) - new Date(b.date)
+    );
+    
+    const allDates = [];
+    const currentDate = new Date(startDateObj);
+    while (currentDate <= endDateObj) {
+      const dateKey = currentDate.toISOString().split('T')[0];
+      allDates.push(dateKey);
+      currentDate.setDate(currentDate.getDate() + 1);
+    }
+    
+    const completeData = allDates.map(date => {
+      return salesByDate[date] || {
+        date,
+        itemCount: 0,
+        orderCount: 0,
+        revenue: 0
+      };
+    });
+    
+    res.json({
+      success: true,
+      dailySales: completeData,
+      summary: {
+        totalItems: completeData.reduce((sum, day) => sum + day.itemCount, 0),
+        totalOrders: completeData.reduce((sum, day) => sum + day.orderCount, 0),
+        totalRevenue: completeData.reduce((sum, day) => sum + day.revenue, 0).toFixed(2)
+      }
+    });
+  } catch (error) {
+    logger.error(`Error fetching daily sales data: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching daily sales data',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+router.get('/inventory', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const foods = await collections.foods.find().toArray();
+    
+    const inventory = foods.map(food => ({
+      _id: food._id,
+      foodName: food.foodName,
+      foodCategory: food.foodCategory || 'Uncategorized',
+      foodQuantity: food.foodQuantity || '0',
+      price: parseFloat(food.foodPrice) || 0,
+      orderCount: food.orderCount || 0,
+      stockStatus: parseInt(food.foodQuantity) <= 5 ? 'low' : 'normal',
+      lastUpdated: food.updatedAt || food.createdAt
+    }));
+    
+    res.json({
+      success: true,
+      foods: inventory,
+      summary: {
+        totalItems: inventory.length,
+        lowStockItems: inventory.filter(item => parseInt(item.foodQuantity) <= 5).length,
+        outOfStockItems: inventory.filter(item => parseInt(item.foodQuantity) <= 0).length
+      }
+    });
+  } catch (error) {
+    logger.error(`Error fetching inventory data: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching inventory data',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// Get sales breakdown by payment method and other dimensions
+router.get('/sales-breakdown', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { startDate, endDate } = req.query;
+    
+    const endDateObj = endDate ? new Date(endDate) : new Date();
+    endDateObj.setHours(23, 59, 59, 999);
+    
+    let startDateObj;
+    if (startDate) {
+      startDateObj = new Date(startDate);
+      startDateObj.setHours(0, 0, 0, 0);
+    } else {
+      startDateObj = new Date();
+      startDateObj.setDate(endDateObj.getDate() - 30);
+      startDateObj.setHours(0, 0, 0, 0);
+    }
+    
+    const orders = await collections.orders.find({
+      createdAt: { 
+        $gte: startDateObj,
+        $lte: endDateObj
+      }
+    }).toArray();
+    
+    const paymentMethodSummary = [];
+    const methodCounts = {
+      online: { count: 0, amount: 0 },
+      whatsapp: { count: 0, amount: 0 },
+      cash: { count: 0, amount: 0 }
+    };
+    
+    orders.forEach(order => {
+      const method = order.paymentMethod || 'online';
+      if (!methodCounts[method]) methodCounts[method] = { count: 0, amount: 0 };
+      
+      methodCounts[method].count += 1;
+      methodCounts[method].amount += parseFloat(order.totalPrice) || 0;
+    });
+    
+    // Convert to array format
+    Object.entries(methodCounts).forEach(([method, data]) => {
+      paymentMethodSummary.push({
+        paymentMethod: method,
+        orderCount: data.count,
+        amount: data.amount.toFixed(2)
+      });
+    });
+    
+    res.json({
+      success: true,
+      sales: {
+        byPaymentMethod: paymentMethodSummary,
+        total: orders.reduce((sum, order) => sum + (parseFloat(order.totalPrice) || 0), 0).toFixed(2)
+      }
+    });
+  } catch (error) {
+    logger.error(`Error fetching sales breakdown data: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching sales breakdown data',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// Get top customers
+router.get('/top-customers', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const orders = await collections.orders.find().toArray();
+    
+    const customerData = {};
+    
+    orders.forEach(order => {
+      const email = order.userEmail || order.email;
+      if (!email) return;
+      
+      if (!customerData[email]) {
+        customerData[email] = {
+          email,
+          name: order.buyerName || 'Unknown',
+          totalSpent: 0,
+          orderCount: 0,
+          firstOrderDate: order.createdAt,
+          lastOrderDate: order.createdAt
+        };
+      }
+      
+      customerData[email].totalSpent += parseFloat(order.totalPrice) || 0;
+      customerData[email].orderCount += 1;
+      
+      // Track first and last order dates
+      if (new Date(order.createdAt) < new Date(customerData[email].firstOrderDate)) {
+        customerData[email].firstOrderDate = order.createdAt;
+      }
+      
+      if (new Date(order.createdAt) > new Date(customerData[email].lastOrderDate)) {
+        customerData[email].lastOrderDate = order.createdAt;
+      }
+    });
+    
+    // Convert to array and sort by total spent
+    const customers = Object.values(customerData)
+      .sort((a, b) => b.totalSpent - a.totalSpent)
+      .map(customer => ({
+        ...customer,
+        totalSpent: customer.totalSpent.toFixed(2),
+        averageOrderValue: (customer.totalSpent / customer.orderCount).toFixed(2)
+      }));
+    
+    res.json({
+      success: true,
+      customers: customers.slice(0, 20),
+      totalCustomers: customers.length
+    });
+  } catch (error) {
+    logger.error(`Error fetching top customers data: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching top customers data',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// Enhanced monthly revenue endpoint
+router.get('/monthly-revenue', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const orders = await collections.orders.find({
+      // Only include paid orders
+      paymentStatus: 'paid'
+    }).toArray();
+    
+    // Calculate revenue by month
+    const monthlyRevenue = {};
+    const monthlyOrders = {};
+    
+    orders.forEach(order => {
+      if (!order.createdAt || !order.totalPrice) return;
+      
+      const date = new Date(order.createdAt);
+      const year = date.getFullYear();
+      const month = date.getMonth() + 1;
+      const key = `${year}-${String(month).padStart(2, '0')}`;
+      
+      if (!monthlyRevenue[key]) {
+        monthlyRevenue[key] = 0;
+        monthlyOrders[key] = 0;
+      }
+      
+      monthlyRevenue[key] += parseFloat(order.totalPrice) || 0;
+      monthlyOrders[key] += 1;
+    });
+    
+    // Get current month and previous month for comparisons
+    const now = new Date();
+    const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    
+    const prevMonth = new Date(now);
+    prevMonth.setMonth(prevMonth.getMonth() - 1);
+    const prevMonthKey = `${prevMonth.getFullYear()}-${String(prevMonth.getMonth() + 1).padStart(2, '0')}`;
+    
+    const currentMonthRevenue = monthlyRevenue[currentMonthKey] || 0;
+    const prevMonthRevenue = monthlyRevenue[prevMonthKey] || 0;
+    
+    let growthRate = 0;
+    if (prevMonthRevenue > 0) {
+      growthRate = ((currentMonthRevenue - prevMonthRevenue) / prevMonthRevenue) * 100;
+    }
+    
+    res.json({
+      success: true,
+      monthlyRevenue,
+      monthlyOrders,
+      summary: {
+        currentMonth: {
+          revenue: currentMonthRevenue.toFixed(2),
+          orders: monthlyOrders[currentMonthKey] || 0
+        },
+        previousMonth: {
+          revenue: prevMonthRevenue.toFixed(2),
+          orders: monthlyOrders[prevMonthKey] || 0
+        },
+        growthRate: growthRate.toFixed(2)
+      }
+    });
+  } catch (error) {
+    logger.error(`Error calculating monthly revenue: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error calculating monthly revenue',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// Get admin dashboard statistics
+router.get('/stats', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    // Basic counts
+    const foodCount = await collections.foods.countDocuments();
+    const orderCount = await collections.orders.countDocuments();
+    const userCount = await collections.users.countDocuments();
+    
+    // Recent orders
+    const recentOrders = await collections.orders
+      .find()
+      .sort({ createdAt: -1 })
+      .limit(10)
+      .toArray();
+    
+    // Revenue calculations
+    const allOrders = await collections.orders.find().toArray();
+    const totalRevenue = allOrders.reduce((sum, order) => {
+      return sum + (Number(order.totalPrice) || 0);
+    }, 0);
+    
+    // This week's sales
+    const weekStart = new Date();
+    weekStart.setDate(weekStart.getDate() - 7);
+    
+    const thisWeekOrders = allOrders.filter(order => 
+      new Date(order.createdAt) >= weekStart
+    );
+    
+    const weeklyRevenue = thisWeekOrders.reduce((sum, order) => {
+      return sum + (Number(order.totalPrice) || 0);
+    }, 0);
+    
+    // Inventory status
+    const lowStockCount = await collections.foods.countDocuments({
+      foodQuantity: { $lte: "5" }
+    });
+    
+    const outOfStockCount = await collections.foods.countDocuments({
+      foodQuantity: { $lte: "0" }
+    });
+    
+    res.json({
+      success: true,
+      stats: {
+        foodCount,
+        orderCount,
+        userCount,
+        totalRevenue,
+        recentOrders,
+        weeklyRevenue: weeklyRevenue.toFixed(2),
+        weeklyOrderCount: thisWeekOrders.length,
+        inventory: {
+          lowStockCount,
+          outOfStockCount
+        },
+        todayOrders: allOrders.filter(order => {
+          const today = new Date();
+          const orderDate = new Date(order.createdAt);
+          return orderDate.toDateString() === today.toDateString();
+        }).length
+      }
+    });
+  } catch (error) {
+    logger.error(`Error getting system stats: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error getting system statistics',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// Add a new endpoint for detailed sales
+router.get('/detailed-sales', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { startDate, endDate } = req.query;
+    
+    const endDateObj = endDate ? new Date(endDate) : new Date();
+    endDateObj.setHours(23, 59, 59, 999);
+
+    let startDateObj;
+    if (startDate) {
+      startDateObj = new Date(startDate);
+      startDateObj.setHours(0, 0, 0, 0);
+    } else {
+      startDateObj = new Date();
+      startDateObj.setDate(endDateObj.getDate() - 7);
+      startDateObj.setHours(0, 0, 0, 0);
+    }
+    
+    logger.info(`Fetching detailed sales from ${startDateObj.toISOString()} to ${endDateObj.toISOString()}`);
+    
+    const orders = await collections.orders.find({
+      createdAt: { 
+        $gte: startDateObj,
+        $lte: endDateObj
+      },
+      paymentStatus: 'paid'
+    }).toArray();
+    
+    // Format data for the frontend
+    const detailedSales = orders.map(order => ({
+      _id: order._id,
+      orderReference: order.orderReference,
+      foodId: order.foodId,
+      foodName: order.foodName,
+      foodImage: order.foodImage,
+      foodPrice: order.foodPrice,
+      quantity: order.quantity,
+      totalPrice: order.totalPrice,
+      buyerName: order.buyerName,
+      email: order.email,
+      createdAt: order.createdAt,
+      deliveryLocation: order.deliveryLocation,
+      status: order.status
+    }));
+    
+    // Group sales by day for summary
+    const salesByDay = {};
+    
+    orders.forEach(order => {
+      const orderDate = new Date(order.createdAt);
+      const dateKey = orderDate.toISOString().split('T')[0];
+      
+      if (!salesByDay[dateKey]) {
+        salesByDay[dateKey] = {
+          date: dateKey,
+          count: 0,
+          total: 0
+        };
+      }
+      
+      salesByDay[dateKey].count += 1;
+      salesByDay[dateKey].total += parseFloat(order.totalPrice) || 0;
+    });
+    
+    const dailySummary = Object.values(salesByDay).sort((a, b) => new Date(a.date) - new Date(b.date));
+    
+    res.json({
+      success: true,
+      detailedSales,
+      dailySummary,
+      summary: {
+        totalItems: orders.length,
+        totalAmount: orders.reduce((sum, order) => sum + parseFloat(order.totalPrice || 0), 0).toFixed(2),
+        dateRange: `${startDate} to ${endDate}`
+      }
+    });
+  } catch (error) {
+    logger.error(`Error fetching detailed sales data: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching detailed sales data',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+router.get('/item-sales', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { startDate, endDate } = req.query;
+    
+    const endDateObj = endDate ? new Date(endDate) : new Date();
+    endDateObj.setHours(23, 59, 59, 999);
+    
+    let startDateObj;
+    if (startDate) {
+      startDateObj = new Date(startDate);
+      startDateObj.setHours(0, 0, 0, 0);
+    } else {
+      startDateObj = new Date(endDateObj);
+      startDateObj.setHours(0, 0, 0, 0);
+    }
+    
+    logger.info(`Fetching item sales from ${startDateObj.toISOString()} to ${endDateObj.toISOString()}`);
+    
+    const orders = await collections.orders.find({
+      createdAt: { 
+        $gte: startDateObj,
+        $lte: endDateObj
+      },
+      paymentStatus: 'paid'
+    }).toArray();
+    ``
+    const itemSales = {};
+    
+    orders.forEach(order => {
+      const foodId = order.foodId;
+      const foodName = order.foodName || 'Unknown Item';
+      
+      if (!foodId) return;
+      
+      const key = `${foodId}:${foodName}`;
+      
+      if (!itemSales[key]) {
+        itemSales[key] = {
+          foodId,
+          foodName,
+          totalQuantity: 0,
+          totalRevenue: 0,
+          unitPrice: parseFloat(order.foodPrice) || 0,
+          orderCount: 0
+        };
+      }
+      
+      itemSales[key].totalQuantity += parseInt(order.quantity) || 0;
+      itemSales[key].totalRevenue += parseFloat(order.totalPrice) || 0;
+      itemSales[key].orderCount += 1;
+    });
+    
+    // Convert to array and sort by revenue (highest first)
+    const itemSalesArray = Object.values(itemSales)
+      .sort((a, b) => b.totalRevenue - a.totalRevenue)
+      .map(item => ({
+        ...item,
+        totalRevenue: parseFloat(item.totalRevenue).toFixed(2),
+        unitPrice: parseFloat(item.unitPrice).toFixed(2)
+      }));
+    
+    const totalRevenue = orders.reduce((sum, order) => 
+      sum + (parseFloat(order.totalPrice) || 0), 0
+    );
+    
+    const totalItems = orders.reduce((sum, order) => 
+      sum + (parseInt(order.quantity) || 0), 0
+    );
+    
+    res.json({
+      success: true,
+      itemSales: itemSalesArray,
+      summary: {
+        totalRevenue: parseFloat(totalRevenue).toFixed(2),
+        totalItems,
+        orderCount: orders.length
+      }
+    });
+  } catch (error) {
+    logger.error(`Error fetching item sales data: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching item sales data',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// Add this new endpoint to analyticsRoutes.js
+router.get('/sales-summary', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { startDate, endDate } = req.query;
+    
+    const endDateObj = endDate ? new Date(endDate) : new Date();
+    endDateObj.setHours(23, 59, 59, 999);
+    
+    let startDateObj;
+    if (startDate) {
+      startDateObj = new Date(startDate);
+      startDateObj.setHours(0, 0, 0, 0);
+    } else {
+      startDateObj = new Date();
+      startDateObj.setHours(0, 0, 0, 0);
+    }
+    
+    logger.info(`Fetching sales summary from ${startDateObj.toISOString()} to ${endDateObj.toISOString()}`);
+    
+    const orders = await collections.orders.find({
+      createdAt: { 
+        $gte: startDateObj,
+        $lte: endDateObj
+      },
+      paymentStatus: 'paid'
+    }).toArray();
+    
+    const itemSummary = [];
+    let totalAmount = 0;
+    
+    orders.forEach(order => {
+      const date = new Date(order.createdAt);
+      const quantity = parseInt(order.quantity) || 1;
+      const unitPrice = parseFloat(order.foodPrice) || 0;
+      const totalPrice = parseFloat(order.totalPrice) || 0;
+      
+      itemSummary.push({
+        foodId: order.foodId,
+        foodName: order.foodName,
+        date: date.toISOString().split('T')[0],
+        quantity,
+        unitPrice,
+        totalPrice,
+        customerName: order.buyerName || 'Anonymous',
+        orderReference: order.orderReference
+      });
+      
+      totalAmount += totalPrice;
+    });
+    
+    // Sort by date (newest first)
+    itemSummary.sort((a, b) => new Date(b.date) - new Date(a.date));
+    
+    res.json({
+      success: true,
+      items: itemSummary,
+      totalAmount,
+      dateRange: {
+        start: startDateObj.toISOString(),
+        end: endDateObj.toISOString()
+      }
+    });
+  } catch (error) {
+    logger.error(`Error fetching sales summary: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching sales summary',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+module.exports = router;
