@@ -3,7 +3,7 @@ const router = express.Router();
 const { ObjectId } = require('mongodb');
 const { collections } = require('../config/database');
 const verifyToken = require('../middleware/verifyToken');
-const { checkAdmin, checkStaff, logStaffActivity } = require('../middleware/checkRole');
+const { checkAdmin } = require('../middleware/checkRole');
 const logger = require('../utils/logger');
 
 // Helper function to generate order reference
@@ -13,12 +13,9 @@ const generateOrderReference = () => {
   return `TK${timestamp}${random}`;
 };
 
-// Get all orders (all staff)
-router.get('/orders', verifyToken, checkStaff, async (req, res) => {
+// Get all orders (admin only)
+router.get('/orders', verifyToken, checkAdmin, async (req, res) => {
   try {
-    // Log the activity
-    await logStaffActivity(req, req.user, 'orders_viewed');
-    
     const orders = await collections.orders.find().toArray();
     
     res.json({
@@ -35,8 +32,8 @@ router.get('/orders', verifyToken, checkStaff, async (req, res) => {
   }
 });
 
-// Update order status (all staff)
-router.patch('/orders/:id/status', verifyToken, checkStaff, async (req, res) => {
+// Update order status (admin only)
+router.patch('/orders/:id/status', verifyToken, checkAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body;
@@ -55,9 +52,6 @@ router.patch('/orders/:id/status', verifyToken, checkStaff, async (req, res) => 
       });
     }
     
-    // Get original order to track changes
-    const originalOrder = await collections.orders.findOne({ _id: new ObjectId(id) });
-    
     const result = await collections.orders.updateOne(
       { _id: new ObjectId(id) },
       { $set: { 
@@ -74,18 +68,6 @@ router.patch('/orders/:id/status', verifyToken, checkStaff, async (req, res) => 
       });
     }
     
-    // Log the activity
-    await logStaffActivity(req, req.user, 'order_status_updated', {
-      orderId: id,
-      oldStatus: originalOrder?.status,
-      newStatus: status,
-      orderDetails: {
-        customer: originalOrder?.buyerName,
-        item: originalOrder?.foodName,
-        totalPrice: originalOrder?.totalPrice
-      }
-    });
-    
     logger.info(`Order status updated: ${id} -> ${status} by ${req.user.email}`);
     res.json({
       success: true,
@@ -100,7 +82,7 @@ router.patch('/orders/:id/status', verifyToken, checkStaff, async (req, res) => 
   }
 });
 
-router.patch('/orders/:id/payment-status', verifyToken, checkStaff, async (req, res) => {
+router.patch('/orders/:id/payment-status', verifyToken, async (req, res) => {
   try {
     const { id } = req.params;
     const { paymentStatus } = req.body;
@@ -125,8 +107,7 @@ router.patch('/orders/:id/payment-status', verifyToken, checkStaff, async (req, 
 
     const updateData = { 
       paymentStatus, 
-      paymentUpdatedAt: new Date(),
-      paymentUpdatedBy: req.user.email
+      paymentUpdatedAt: new Date() 
     };
     
     // Automatically update status to preparing if payment status changes to paid
@@ -140,18 +121,6 @@ router.patch('/orders/:id/payment-status', verifyToken, checkStaff, async (req, 
       { $set: updateData }
     );
 
-    // Log the activity
-    await logStaffActivity(req, req.user, 'order_payment_updated', {
-      orderId: id,
-      oldPaymentStatus: order?.paymentStatus,
-      newPaymentStatus: paymentStatus,
-      orderDetails: {
-        customer: order?.buyerName,
-        item: order?.foodName,
-        totalPrice: order?.totalPrice
-      }
-    });
-
     if (result.modifiedCount === 0) {
       return res.status(400).json({
         success: false,
@@ -159,7 +128,7 @@ router.patch('/orders/:id/payment-status', verifyToken, checkStaff, async (req, 
       });
     }
 
-    logger.info(`Payment status updated for order ID: ${id} by ${req.user.email}`);
+    logger.info(`Payment status updated by admin for order ID: ${id}`);
     res.json({
       success: true,
       message: "Payment status updated successfully",
@@ -170,6 +139,58 @@ router.patch('/orders/:id/payment-status', verifyToken, checkStaff, async (req, 
     res.status(500).json({
       success: false,
       error: "Error updating payment status"
+    });
+  }
+});
+
+// Delete order (admin only)
+router.delete('/orders/:id', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid order ID format'
+      });
+    }
+    
+    const order = await collections.orders.findOne({ _id: new ObjectId(id) });
+    
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        message: 'Order not found'
+      });
+    }
+    
+    const result = await collections.orders.deleteOne({ _id: new ObjectId(id) });
+    
+    if (result.deletedCount === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Failed to delete order'
+      });
+    }
+    
+    // If it was a group order, delete all items in the group
+    if (order.orderGroupId) {
+      await collections.orders.deleteMany({ orderGroupId: order.orderGroupId });
+      logger.info(`Deleted order group ${order.orderGroupId} by admin ${req.user.email}`);
+    }
+    
+    logger.info(`Order ${id} deleted by admin ${req.user.email}`);
+    
+    res.json({
+      success: true,
+      message: 'Order deleted successfully'
+    });
+  } catch (error) {
+    logger.error(`Error deleting order: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error deleting order',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 });
@@ -211,8 +232,8 @@ router.delete('/foods/:id', verifyToken, checkAdmin, async (req, res) => {
   }
 });
 
-// Get all foods (all staff)
-router.get('/foods', verifyToken, checkStaff, async (req, res) => {
+// Get all foods (admin only)
+router.get('/foods', verifyToken, checkAdmin, async (req, res) => {
   try {
     const foods = await collections.foods.find().toArray();
     
@@ -280,11 +301,10 @@ router.patch('/users/:email/role', verifyToken, checkAdmin, async (req, res) => 
       });
     }
     
-    const validRoles = ['admin', 'manager', 'chef', 'cashier', 'member'];
-    if (!role || !validRoles.includes(role)) {
+    if (!role || !['admin', 'member'].includes(role)) {
       return res.status(400).json({
         success: false,
-        message: `Invalid role. Must be one of: ${validRoles.join(', ')}`
+        message: 'Invalid role. Must be either "admin" or "member"'
       });
     }
     
@@ -300,13 +320,7 @@ router.patch('/users/:email/role', verifyToken, checkAdmin, async (req, res) => 
       });
     }
     
-    const isStaffRole = ['admin', 'manager', 'chef', 'cashier'].includes(role);
-    if (isStaffRole) {
-      logger.info(`User promoted to staff role: ${email} -> ${role} by ${req.user.email}`);
-    } else {
-      logger.info(`User demoted to regular member: ${email} by ${req.user.email}`);
-    }
-    
+    logger.info(`User role updated: ${email} -> ${role} by ${req.user.email}`);
     res.json({
       success: true,
       message: `User role updated to ${role}`
@@ -441,8 +455,8 @@ router.get('/monthly-revenue', verifyToken, checkAdmin, async (req, res) => {
   }
 });
 
-// Add manual order (all staff)
-router.post('/create-order', verifyToken, checkStaff, async (req, res) => {
+// Add manual order (admin only)
+router.post('/create-order', verifyToken, checkAdmin, async (req, res) => {
   try {
     const orderData = {
       ...req.body,
@@ -510,16 +524,7 @@ router.post('/create-order', verifyToken, checkStaff, async (req, res) => {
     // Get the complete order with generated ID
     const order = await collections.orders.findOne({ _id: result.insertedId });
     
-    // Log the activity
-    await logStaffActivity(req, req.user, 'order_created', {
-      orderId: order._id.toString(),
-      customer: orderData.buyerName,
-      item: orderData.foodName,
-      quantity: orderData.quantity,
-      totalPrice: orderData.totalPrice
-    });
-    
-    logger.info(`Manual order created by ${req.user.email} (${req.userRole}) for ${orderData.buyerName}`);
+    logger.info(`Manual order created by admin (${req.user.email}) for ${orderData.buyerName}`);
     res.status(201).json({
       success: true,
       message: 'Order created successfully',
@@ -532,70 +537,6 @@ router.post('/create-order', verifyToken, checkStaff, async (req, res) => {
       success: false,
       message: 'Error creating order',
       error: process.env.NODE_ENV === 'development' ? error.message : undefined
-    });
-  }
-});
-
-// Delete user (admin only)
-router.delete('/users/:email', verifyToken, checkAdmin, async (req, res) => {
-  try {
-    const { email } = req.params;
-    
-    if (email === req.user.email) {
-      return res.status(403).json({
-        success: false,
-        message: 'You cannot delete your own account'
-      });
-    }
-    
-    const userExists = await collections.users.findOne({ email });
-    
-    if (!userExists) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found'
-      });
-    }
-    
-    const result = await collections.users.deleteOne({ email });
-    
-    if (result.deletedCount === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Failed to delete user'
-      });
-    }
-    
-    try {
-      if (collections.orders) {
-        await collections.orders.deleteMany({ userEmail: email });
-        logger.info(`Deleted all orders for user: ${email}`);
-      }
-    } catch (cleanupError) {
-      logger.error(`Error cleaning up orders for deleted user: ${cleanupError.message}`);
-      // Continue execution - don't fail the whole operation
-    }
-    
-    try {
-      if (collections.staffActivity) {
-        await collections.staffActivity.deleteMany({ email });
-        logger.info(`Deleted all activity logs for user: ${email}`);
-      }
-    } catch (cleanupError) {
-      logger.error(`Error cleaning up activity logs for deleted user: ${cleanupError.message}`);
-    }
-    
-    logger.info(`User deleted: ${email} by admin: ${req.user.email}`);
-    
-    res.json({
-      success: true,
-      message: 'User deleted successfully'
-    });
-  } catch (error) {
-    logger.error(`Error deleting user: ${error.message}`);
-    res.status(500).json({
-      success: false,
-      message: 'Error deleting user'
     });
   }
 });
