@@ -363,7 +363,11 @@ router.patch('/orders/:id/payment', verifyToken, async (req, res) => {
     const { id } = req.params;
     const { paymentStatus, transactionRef } = req.body;
     
+    // Add detailed logging
+    logger.info(`Updating payment status for order ${id}: ${paymentStatus}, transaction ref: ${transactionRef}`);
+    
     if (!ObjectId.isValid(id)) {
+      logger.error(`Invalid order ID format: ${id}`);
       return res.status(400).json({
         success: false,
         error: "Invalid order ID format"
@@ -373,6 +377,7 @@ router.patch('/orders/:id/payment', verifyToken, async (req, res) => {
     const order = await collections.orders.findOne({ _id: new ObjectId(id) });
 
     if (!order) {
+      logger.error(`Order not found: ${id}`);
       return res.status(404).json({
         success: false,
         error: "Order not found"
@@ -380,6 +385,7 @@ router.patch('/orders/:id/payment', verifyToken, async (req, res) => {
     }
 
     if (order.userEmail !== req.user.email && req.user.role !== 'admin') {
+      logger.warn(`Unauthorized payment update attempt for ${id} by ${req.user.email}`);
       return res.status(403).json({
         success: false,
         error: "Unauthorized: You can only update your own orders"
@@ -405,14 +411,18 @@ router.patch('/orders/:id/payment', verifyToken, async (req, res) => {
     );
 
     if (becomingPaid && order.orderGroupId) {
+      logger.info(`Updating all orders in group ${order.orderGroupId} to paid status`);
+      
       await collections.orders.updateMany(
         { orderGroupId: order.orderGroupId },
         { $set: { 
           paymentStatus: 'paid', 
           status: 'preparing',
-          paymentUpdatedAt: new Date() 
+          paymentUpdatedAt: new Date(),
+          transactionRef: transactionRef
         }}
       );
+      
       logger.info(`Updated all orders in group ${order.orderGroupId} to paid and preparing status`);
     }
 
@@ -421,12 +431,17 @@ router.patch('/orders/:id/payment', verifyToken, async (req, res) => {
         if (order.orderGroupId) {
           const groupOrders = await collections.orders.find({ orderGroupId: order.orderGroupId }).toArray();
           
+          logger.info(`Updating inventory for ${groupOrders.length} items in order group ${order.orderGroupId}`);
+          
           for (const groupOrder of groupOrders) {
             await updateInventoryForPaidOrder(groupOrder);
           }
         } else {
+          logger.info(`Updating inventory for single order ${id}`);
           await updateInventoryForPaidOrder(order);
         }
+        
+        logger.info(`Inventory updates completed successfully for order ${id}`);
       } catch (inventoryError) {
         logger.error(`Error updating inventory after payment: ${inventoryError.message}`);
       }
@@ -439,13 +454,13 @@ router.patch('/orders/:id/payment', verifyToken, async (req, res) => {
       });
     }
 
-    logger.info(`Payment status updated for order ID: ${id}`);
+    logger.info(`Payment status successfully updated for order ID: ${id} to ${paymentStatus}`);
     res.json({
       success: true,
       message: "Payment status and order details updated successfully"
     });
   } catch (error) {
-    logger.error('Error updating payment status:', error);
+    logger.error(`Error updating payment status for order: ${error.message}`);
     res.status(500).json({
       success: false,
       error: "Error updating payment status"
