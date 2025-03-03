@@ -11,10 +11,21 @@ const { generateOrderReference } = require('../utils/orderUtils');
 router.post('/addFood', verifyToken, upload.single('foodImage'), uploadToSupabase, async (req, res) => {
     try {
         if (!req.file) {
-            logger.warn('Profile image upload attempted but no file was provided');
+            logger.warn('Food image upload attempted but no file was provided');
             return res.status(400).json({
                 success: false,
                 error: 'No image file provided'
+            });
+        }
+        
+        // Check if user is staff
+        const user = await collections.users.findOne({ email: req.user.email });
+        const isStaff = ['admin', 'manager', 'chef', 'cashier'].includes(user?.role);
+        
+        if (!isStaff) {
+            return res.status(403).json({
+                success: false,
+                error: 'Unauthorized: Only staff can add food items'
             });
         }
         
@@ -25,6 +36,8 @@ router.post('/addFood', verifyToken, upload.single('foodImage'), uploadToSupabas
             foodImage: foodImageUrl,
             createdAt: new Date(),
             updatedAt: new Date(),
+            createdBy: req.user.email,
+            createdByRole: user.role,
             orderCount: 0,
             _id: new ObjectId()
         };
@@ -52,7 +65,18 @@ router.post('/addFood', verifyToken, upload.single('foodImage'), uploadToSupabas
         const result = await collections.foods.insertOne(foodItem);
         
         if (result.insertedId) {
-            logger.info(`New food item created with ID: ${result.insertedId}`);
+            if (isStaff) {
+                const { logStaffActivity } = require('../middleware/checkRole');
+                await logStaffActivity(req, user, 'food_added', {
+                    foodId: result.insertedId.toString(),
+                    foodName: foodItem.foodName,
+                    foodPrice: foodItem.foodPrice,
+                    foodQuantity: foodItem.foodQuantity,
+                    foodCategory: foodItem.foodCategory
+                });
+            }
+            
+            logger.info(`New food item created with ID: ${result.insertedId} by ${req.user.email} (${user.role})`);
             res.status(201).json({
                 success: true,
                 insertedId: result.insertedId,

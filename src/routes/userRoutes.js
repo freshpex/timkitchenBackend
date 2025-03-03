@@ -243,10 +243,19 @@ router.patch('/admin/users/:email/role', verifyToken, checkAdmin, async (req, re
     const { email } = req.params;
     const { role } = req.body;
     
-    if (!role || !['admin', 'member'].includes(role)) {
+    if (!email) {
       return res.status(400).json({
         success: false,
-        message: 'Invalid role. Must be either "admin" or "member"'
+        message: 'Email is required'
+      });
+    }
+    
+    // Updated to include all valid roles
+    const validRoles = ['admin', 'manager', 'chef', 'cashier', 'member'];
+    if (!role || !validRoles.includes(role)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid role. Must be one of: ${validRoles.join(', ')}`
       });
     }
     
@@ -262,7 +271,13 @@ router.patch('/admin/users/:email/role', verifyToken, checkAdmin, async (req, re
       });
     }
     
-    logger.info(`User role updated: ${email} -> ${role}`);
+    const isStaffRole = ['admin', 'manager', 'chef', 'cashier'].includes(role);
+    if (isStaffRole) {
+      logger.info(`User promoted to staff role: ${email} -> ${role}`);
+    } else {
+      logger.info(`User demoted to regular member: ${email}`);
+    }
+    
     res.json({
       success: true,
       message: `User role updated to ${role}`

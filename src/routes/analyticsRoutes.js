@@ -644,4 +644,95 @@ router.get('/sales-summary', verifyToken, checkAdmin, async (req, res) => {
   }
 });
 
+// Get all staff activities (admin only)
+router.get('/staff-activities', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { startDate, endDate, type, search } = req.query;
+    
+    // Create date range filters
+    const end = endDate ? new Date(endDate) : new Date();
+    end.setHours(23, 59, 59, 999);
+    
+    let start;
+    if (startDate) {
+      start = new Date(startDate);
+      start.setHours(0, 0, 0, 0);
+    } else {
+      start = new Date();
+      start.setDate(start.getDate() - 7); // Default to 7 days ago
+      start.setHours(0, 0, 0, 0);
+    }
+    
+    // Build the query
+    const query = {
+      timestamp: { $gte: start, $lte: end }
+    };
+    
+    // Add activity type filter if provided
+    if (type) {
+      query.activityType = type;
+    }
+    
+    logger.info(`Fetching staff activities from ${start.toISOString()} to ${end.toISOString()}`);
+    
+    // Make sure the staffActivity collection exists
+    if (!collections.staffActivity) {
+      return res.json({
+        success: true,
+        activities: []
+      });
+    }
+    
+    const activities = await collections.staffActivity
+      .find(query)
+      .sort({ timestamp: -1 })
+      .toArray();
+    
+    const staffEmails = [...new Set(activities.map(activity => activity.email))];
+    let staffNames = {};
+    
+    if (staffEmails.length > 0) {
+      const users = await collections.users
+        .find({ email: { $in: staffEmails } })
+        .project({ email: 1, name: 1, displayName: 1 })
+        .toArray();
+      
+      users.forEach(user => {
+        staffNames[user.email] = user.name || user.displayName || 'Unknown';
+      });
+    }
+    
+    const enrichedActivities = activities.map(activity => ({
+      ...activity,
+      staffName: staffNames[activity.email] || 'Unknown'
+    }));
+
+    let filteredActivities = enrichedActivities;
+    if (search) {
+      const searchLower = search.toLowerCase();
+      filteredActivities = enrichedActivities.filter(activity => 
+        activity.staffName.toLowerCase().includes(searchLower) ||
+        activity.email.toLowerCase().includes(searchLower)
+      );
+    }
+    
+    res.json({
+      success: true,
+      dateRange: {
+        start: start.toISOString(),
+        end: end.toISOString()
+      },
+      count: filteredActivities.length,
+      activities: filteredActivities
+    });
+  } catch (error) {
+    logger.error(`Error fetching staff activities: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching staff activities',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
 module.exports = router;

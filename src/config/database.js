@@ -36,6 +36,7 @@ async function connectToDatabase() {
             collections.foods = db.collection('foods');
             collections.orders = db.collection('orders');
             collections.users = db.collection('users');
+            collections.staffActivity = db.collection('staffActivity'); 
             logger.success('Connected to MongoDB!');
         }
 
@@ -54,6 +55,7 @@ async function closeDatabase() {
         collections.foods = null;
         collections.orders = null;
         collections.users = null;
+        collections.staffActivity = null;
         logger.info('Database connection closed');
     }
 }

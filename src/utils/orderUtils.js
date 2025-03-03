@@ -1,16 +1,11 @@
 /**
- * Generates a human-readable order reference number
- * Format: TK-YYMMDD-XXXX where X is a random digit
+ * Generates a unique order reference number
+ * @returns {string} A unique order reference number
  */
 const generateOrderReference = () => {
-  const now = new Date();
-  const year = now.getFullYear().toString().substring(2);
-  const month = (now.getMonth() + 1).toString().padStart(2, '0');
-  const day = now.getDate().toString().padStart(2, '0');
-  const datePart = `${year}${month}${day}`;
-  const randomPart = Math.floor(1000 + Math.random() * 9000);
-  
-  return `TK-${datePart}-${randomPart}`;
+  const timestamp = new Date().getTime().toString().slice(-6);
+  const random = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
+  return `TK${timestamp}${random}`;
 };
 
 /**
@@ -61,7 +56,19 @@ const updateInventoryForOrder = async (order, collections, logger) => {
   }
 };
 
+/**
+ * Calculates the total price of an order
+ * @param {number} quantity
+ * @param {number} price
+ * @param {number} deliveryFee
+ * @returns {number}
+ */
+const calculateOrderTotal = (quantity, price, deliveryFee = 0) => {
+  return (quantity * price) + deliveryFee;
+};
+
 module.exports = {
   generateOrderReference,
-  updateInventoryForOrder
+  updateInventoryForOrder,
+  calculateOrderTotal
 };
