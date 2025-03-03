@@ -115,37 +115,27 @@ const loadUserRole = async (req, res, next) => {
 };
 
 // Helper function to log staff activities
-const logStaffActivity = async (req, user, activityType, details = {}) => {
+const logStaffActivity = async (req, user, activityType, details = null) => {
   try {
-
-    if (!isStaff(user.role)) return;
+    if (!collections.staffActivity) return;
     
-    if (!collections.staffActivity) {
-      logger.error('staffActivity collection is not initialized');
-      return;
-    }
-    
-    const activity = {
-      userId: user._id,
+    const activityData = {
       email: user.email,
-      role: user.role,
-      staffName: user.name || user.displayName || 'Unknown',
+      role: user.role || 'unknown',
       activityType,
-      details: {
-        ...details,
-        endpoint: req.originalUrl,
-        method: req.method,
-      },
-      ip: req.ip,
-      userAgent: req.headers['user-agent'],
-      timestamp: new Date()
+      timestamp: new Date(),
+      ipAddress: req.ip || 'unknown',
+      userAgent: req.headers['user-agent'] || 'unknown',
+      isDeletionRecord: activityType.includes('_deleted')
     };
     
-    await collections.staffActivity.insertOne(activity);
-    logger.info(`Staff activity logged: ${activityType} by ${user.name || user.email} (${user.role})`);
+    if (details) {
+      activityData.details = details;
+    }
     
+    await collections.staffActivity.insertOne(activityData);
   } catch (error) {
-    logger.error(`Error logging staff activity: ${error.message}`);
+    console.error(`Error logging staff activity: ${error.message}`);
   }
 };
 

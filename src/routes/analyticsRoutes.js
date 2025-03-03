@@ -659,16 +659,14 @@ router.get('/staff-activities', verifyToken, checkAdmin, async (req, res) => {
       start.setHours(0, 0, 0, 0);
     } else {
       start = new Date();
-      start.setDate(start.getDate() - 7); // Default to 7 days ago
+      start.setDate(start.getDate() - 7);
       start.setHours(0, 0, 0, 0);
     }
     
-    // Build the query
     const query = {
       timestamp: { $gte: start, $lte: end }
     };
     
-    // Add activity type filter if provided
     if (type) {
       query.activityType = type;
     }
@@ -730,6 +728,121 @@ router.get('/staff-activities', verifyToken, checkAdmin, async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Error fetching staff activities',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// Delete a specific staff activity (admin only)
+router.delete('/staff-activities/:id', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid activity ID format'
+      });
+    }
+    
+    // Check if the activity exists
+    const activity = await collections.staffActivity.findOne({ _id: new ObjectId(id) });
+    
+    if (!activity) {
+      return res.status(404).json({
+        success: false,
+        message: 'Activity not found'
+      });
+    }
+    
+    if (activity.isDeletionRecord) {
+      return res.status(403).json({
+        success: false,
+        message: 'Cannot delete deletion records'
+      });
+    }
+    
+    const result = await collections.staffActivity.deleteOne({ _id: new ObjectId(id) });
+    
+    if (result.deletedCount === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Failed to delete activity'
+      });
+    }
+    
+    const deletionRecord = {
+      email: req.user.email,
+      role: req.user.role || 'admin',
+      activityType: 'activity_deleted',
+      timestamp: new Date(),
+      details: {
+        deletedActivityId: id,
+        deletedActivityType: activity.activityType,
+        deletedActivityEmail: activity.email,
+        deletedActivityTimestamp: activity.timestamp
+      },
+      isDeletionRecord: true // Special flag to mark as undeletable
+    };
+    
+    await collections.staffActivity.insertOne(deletionRecord);
+    
+    logger.warn(`Admin ${req.user.email} deleted staff activity ${id}`);
+    
+    res.json({
+      success: true,
+      message: 'Activity deleted successfully and deletion record created'
+    });
+  } catch (error) {
+    logger.error(`Error deleting staff activity: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error deleting staff activity',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// Delete all staff activities (admin only)
+router.delete('/staff-activities', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const totalActivities = await collections.staffActivity.countDocuments({ isDeletionRecord: { $ne: true } });
+    
+    if (totalActivities === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'No activities found to delete'
+      });
+    }
+    
+    const result = await collections.staffActivity.deleteMany({ isDeletionRecord: { $ne: true } });
+    
+    const deletionRecord = {
+      email: req.user.email,
+      role: req.user.role,
+      activityType: 'all_activities_deleted',
+      timestamp: new Date(),
+      details: {
+        totalDeleted: result.deletedCount,
+        deletionTimestamp: new Date()
+      },
+      isDeletionRecord: true
+    };
+    
+    await collections.staffActivity.insertOne(deletionRecord);
+    
+    logger.warn(`Admin ${req.user.email} deleted ALL staff activities (${result.deletedCount} records)`);
+    
+    res.json({
+      success: true,
+      message: `All activities deleted successfully (${result.deletedCount} records)`,
+      deletedCount: result.deletedCount
+    });
+  } catch (error) {
+    logger.error(`Error deleting all staff activities: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error deleting staff activities',
       error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
