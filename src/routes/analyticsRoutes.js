@@ -328,66 +328,80 @@ router.get('/monthly-revenue', verifyToken, checkAdmin, async (req, res) => {
 // Get admin dashboard statistics
 router.get('/stats', verifyToken, checkAdmin, async (req, res) => {
   try {
-    // Basic counts
+    const { startDate, endDate } = req.query;
+    
+    // Base stats (unfiltered)
     const foodCount = await collections.foods.countDocuments();
     const orderCount = await collections.orders.countDocuments();
     const userCount = await collections.users.countDocuments();
     
-    // Recent orders
     const recentOrders = await collections.orders
       .find()
       .sort({ createdAt: -1 })
       .limit(10)
       .toArray();
     
-    // Revenue calculations
     const allOrders = await collections.orders.find().toArray();
     const totalRevenue = allOrders.reduce((sum, order) => {
       return sum + (Number(order.totalPrice) || 0);
     }, 0);
     
-    // This week's sales
-    const weekStart = new Date();
-    weekStart.setDate(weekStart.getDate() - 7);
-    
-    const thisWeekOrders = allOrders.filter(order => 
-      new Date(order.createdAt) >= weekStart
-    );
-    
-    const weeklyRevenue = thisWeekOrders.reduce((sum, order) => {
-      return sum + (Number(order.totalPrice) || 0);
-    }, 0);
-    
-    // Inventory status
-    const lowStockCount = await collections.foods.countDocuments({
-      foodQuantity: { $lte: "5" }
-    });
-    
-    const outOfStockCount = await collections.foods.countDocuments({
-      foodQuantity: { $lte: "0" }
-    });
-    
-    res.json({
+    const responseData = {
       success: true,
       stats: {
         foodCount,
         orderCount,
         userCount,
         totalRevenue,
-        recentOrders,
-        weeklyRevenue: weeklyRevenue.toFixed(2),
-        weeklyOrderCount: thisWeekOrders.length,
-        inventory: {
-          lowStockCount,
-          outOfStockCount
-        },
-        todayOrders: allOrders.filter(order => {
-          const today = new Date();
-          const orderDate = new Date(order.createdAt);
-          return orderDate.toDateString() === today.toDateString();
-        }).length
+        recentOrders
       }
-    });
+    };
+    
+    if (startDate || endDate) {
+      const endDateObj = endDate ? new Date(endDate) : new Date();
+      endDateObj.setHours(23, 59, 59, 999);
+      
+      let startDateObj;
+      if (startDate) {
+        startDateObj = new Date(startDate);
+        startDateObj.setHours(0, 0, 0, 0);
+      } else {
+        startDateObj = new Date(0);
+      }
+      
+      const dateFilter = {
+        createdAt: { 
+          $gte: startDateObj, 
+          $lte: endDateObj 
+        }
+      };
+      
+      const filteredOrders = await collections.orders
+        .find(dateFilter)
+        .sort({ createdAt: -1 })
+        .toArray();
+      
+      const filteredOrderCount = filteredOrders.length;
+      
+      const filteredRevenue = filteredOrders.reduce((sum, order) => {
+        return sum + (Number(order.totalPrice) || 0);
+      }, 0);
+      
+      const filteredFoodCount = await collections.foods.countDocuments(dateFilter);
+      const filteredUserCount = await collections.users.countDocuments(dateFilter);
+      
+      responseData.stats.filteredOrderCount = filteredOrderCount;
+      responseData.stats.filteredRevenue = filteredRevenue;
+      responseData.stats.filteredFoodCount = filteredFoodCount;
+      responseData.stats.filteredUserCount = filteredUserCount;
+      responseData.stats.filteredRecentOrders = filteredOrders.slice(0, 10);
+      responseData.stats.dateRange = {
+        start: startDateObj.toISOString(),
+        end: endDateObj.toISOString()
+      };
+    }
+    
+    res.json(responseData);
   } catch (error) {
     logger.error(`Error getting system stats: ${error.message}`);
     res.status(500).json({
@@ -426,7 +440,6 @@ router.get('/detailed-sales', verifyToken, checkAdmin, async (req, res) => {
       paymentStatus: 'paid'
     }).toArray();
     
-    // Format data for the frontend
     const detailedSales = orders.map(order => ({
       _id: order._id,
       orderReference: order.orderReference,
@@ -443,7 +456,6 @@ router.get('/detailed-sales', verifyToken, checkAdmin, async (req, res) => {
       status: order.status
     }));
     
-    // Group sales by day for summary
     const salesByDay = {};
     
     orders.forEach(order => {

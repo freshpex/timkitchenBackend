@@ -317,19 +317,12 @@ router.get('/orders', verifyToken, checkStaff, async (req, res) => {
 router.patch('/orders/:id/status', verifyToken, checkStaff, async (req, res) => {
   try {
     const { id } = req.params;
-    const { status } = req.body;
+    const { status, paymentStatus } = req.body;
     
     if (!ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
         message: 'Invalid order ID format'
-      });
-    }
-    
-    if (!status || !['pending', 'preparing', 'ready', 'delivered', 'cancelled'].includes(status)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid status value'
       });
     }
     
@@ -341,15 +334,78 @@ router.patch('/orders/:id/status', verifyToken, checkStaff, async (req, res) => 
       });
     }
     
-    const oldStatus = order.status;
+    const updateFields = {
+      updatedAt: new Date(),
+      updatedBy: req.user.email
+    };
+    
+    // Handle payment status update
+    if (paymentStatus) {
+      if (!['pending', 'paid', 'refunded', 'failed'].includes(paymentStatus)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid payment status value'
+        });
+      }
+      
+      const oldPaymentStatus = order.paymentStatus;
+      updateFields.paymentStatus = paymentStatus;
+      
+      if (paymentStatus === 'paid' && oldPaymentStatus !== 'paid') {
+        updateFields.status = 'preparing';
+      }
+      
+      await logStaffActivity(req, req.user, 'order_payment_updated', {
+        orderId: id,
+        oldPaymentStatus,
+        newPaymentStatus: paymentStatus,
+        orderDetails: {
+          reference: order.orderReference,
+          customer: order.buyerName,
+          items: order.foodName,
+          total: order.totalPrice
+        }
+      });
+    }
+    
+    if (status || updateFields.status) {
+      const newStatus = status || updateFields.status;
+      
+      if (status && !['pending', 'preparing', 'ready', 'delivered', 'cancelled'].includes(status)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid status value'
+        });
+      }
+      
+      const oldStatus = order.status;
+      if (status) updateFields.status = status;
+      
+      if (oldStatus !== updateFields.status) {
+        await logStaffActivity(req, req.user, 'order_status_updated', {
+          orderId: id,
+          oldStatus,
+          newStatus: updateFields.status,
+          orderDetails: {
+            reference: order.orderReference,
+            customer: order.buyerName,
+            items: order.foodName,
+            total: order.totalPrice
+          }
+        });
+      }
+    }
+    
+    if (Object.keys(updateFields).length <= 2) {
+      return res.status(400).json({
+        success: false,
+        message: 'No valid status or payment status provided'
+      });
+    }
     
     const result = await collections.orders.updateOne(
       { _id: new ObjectId(id) },
-      { $set: { 
-        status,
-        updatedAt: new Date(),
-        updatedBy: req.user.email
-      }}
+      { $set: updateFields }
     );
     
     if (result.matchedCount === 0) {
@@ -359,29 +415,17 @@ router.patch('/orders/:id/status', verifyToken, checkStaff, async (req, res) => 
       });
     }
     
-    // Log the activity with details about the order and status change
-    await logStaffActivity(req, req.user, 'order_status_updated', {
-      orderId: id,
-      oldStatus,
-      newStatus: status,
-      orderDetails: {
-        reference: order.orderReference,
-        customer: order.buyerName,
-        items: order.foodName,
-        total: order.totalPrice
-      }
-    });
-    
-    logger.info(`Order status updated by staff: ${id} -> ${status} by ${req.user.email} (${req.user.role})`);
+    logger.info(`Order updated by staff: ${id} by ${req.user.email} (${req.user.role})`);
     res.json({
       success: true,
-      message: 'Order status updated successfully'
+      message: 'Order updated successfully',
+      updates: updateFields
     });
   } catch (error) {
-    logger.error(`Error updating order status by staff: ${error.message}`);
+    logger.error(`Error updating order by staff: ${error.message}`);
     res.status(500).json({
       success: false,
-      message: 'Error updating order status',
+      message: 'Error updating order',
       error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
@@ -460,7 +504,6 @@ router.post('/create-order', verifyToken, checkStaff, async (req, res) => {
       totalAmount: orderData.totalPrice
     });
     
-    // Get the complete order with generated ID
     const order = await collections.orders.findOne({ _id: result.insertedId });
     
     logger.info(`Order created by staff (${req.user.email}) for ${orderData.buyerName}`);
