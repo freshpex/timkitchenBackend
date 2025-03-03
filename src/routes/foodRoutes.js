@@ -6,7 +6,7 @@ const verifyToken = require('../middleware/verifyToken');
 const logger = require('../utils/logger');
 const { ObjectId } = require('mongodb');
 const { upload, uploadToSupabase } = require('../middleware/upload');
-
+const { generateOrderReference } = require('../utils/orderUtils');
 
 router.post('/addFood', verifyToken, upload.single('foodImage'), uploadToSupabase, async (req, res) => {
     try {
@@ -120,7 +120,63 @@ router.get('/foods/:id', foodController.getFoodById);
 router.get('/topFood/:id', foodController.getTopFoodById);
 
 // Purchase routes
-router.post('/purchaseFood', verifyToken, foodController.createPurchaseOrder);
+router.post('/purchaseFood', verifyToken, async (req, res) => {
+  try {
+    const orderReference = generateOrderReference();
+    
+    // Determine if order is being paid immediately
+    const isPaid = req.body.paymentStatus === 'paid';
+    
+    const order = {
+      ...req.body,
+      orderReference,
+      createdAt: new Date(),
+      status: isPaid ? 'preparing' : 'pending', // Set to preparing if paid
+      paymentStatus: req.body.paymentStatus || 'unpaid'
+    };
+    
+    const result = await collections.orders.insertOne(order);
+    
+    // If order is being paid immediately, update inventory
+    if (isPaid && order.foodId && order.quantity) {
+      try {
+        const food = await collections.foods.findOne({ _id: new ObjectId(order.foodId) });
+        
+        if (food) {
+          // Calculate new quantity
+          const currentQuantity = parseInt(food.foodQuantity) || 0;
+          const orderQuantity = parseInt(order.quantity) || 0;
+          const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+          
+          // Update food quantity in database
+          await collections.foods.updateOne(
+            { _id: new ObjectId(order.foodId) },
+            { $set: {
+              foodQuantity: newQuantity.toString(),
+              updatedAt: new Date(),
+              orderCount: (parseInt(food.orderCount) || 0) + 1
+            }}
+          );
+          
+          logger.info(`Updated inventory for ${food.foodName}: ${currentQuantity} → ${newQuantity}`);
+        }
+      } catch (inventoryError) {
+        logger.error(`Error updating inventory: ${inventoryError.message}`);
+        // Don't fail the order if inventory update has issues
+      }
+    }
+    
+    logger.info(`Single order created with reference: ${orderReference}`);
+    res.status(201).json({
+      success: true,
+      orderId: result.insertedId,
+      orderReference: orderReference
+    });
+  } catch (error) {
+    logger.error('Error creating purchase order:', error);
+    res.status(500).json({ error: "Error creating purchase order" });
+  }
+});
 
 // Update routes
 router.get('/update/:id', verifyToken, foodController.getFoodForUpdate);
@@ -268,6 +324,40 @@ router.patch('/foods/:id', async (req, res) => {
   }
 });
 
+async function updateInventoryForPaidOrder(order) {
+  if (!order.foodId || !order.quantity) {
+    logger.warn(`Cannot update inventory for order ${order._id}: missing foodId or quantity`);
+    return;
+  }
+
+  try {
+    const food = await collections.foods.findOne({ _id: new ObjectId(order.foodId) });
+    
+    if (!food) {
+      logger.warn(`Food item ${order.foodId} not found when updating inventory for order ${order._id}`);
+      return;
+    }
+
+    const currentQuantity = parseInt(food.foodQuantity) || 0;
+    const orderQuantity = parseInt(order.quantity) || 0;
+    const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+
+    await collections.foods.updateOne(
+      { _id: new ObjectId(order.foodId) },
+      { $set: {
+        foodQuantity: newQuantity.toString(),
+        updatedAt: new Date(),
+        orderCount: (parseInt(food.orderCount) || 0) + 1
+      }}
+    );
+
+    logger.info(`Updated inventory for ${food.foodName}: ${currentQuantity} → ${newQuantity} after order ${order._id}`);
+  } catch (error) {
+    logger.error(`Failed to update inventory for order ${order._id}: ${error.message}`);
+    throw error;
+  }
+}
+
 router.patch('/orders/:id/payment', verifyToken, async (req, res) => {
   try {
     const { id } = req.params;
@@ -296,16 +386,51 @@ router.patch('/orders/:id/payment', verifyToken, async (req, res) => {
       });
     }
 
+    const becomingPaid = order.paymentStatus !== 'paid' && paymentStatus === 'paid';
+    
+    const updateData = { 
+      paymentStatus, 
+      transactionRef,
+      paymentUpdatedAt: new Date() 
+    };
+
+    if (becomingPaid) {
+      updateData.status = 'preparing';
+      logger.info(`Order ${id} status updated to "preparing" after successful payment`);
+    }
+
     const result = await collections.orders.updateOne(
       { _id: new ObjectId(id) },
-      { 
-        $set: { 
-          paymentStatus, 
-          transactionRef,
-          paymentUpdatedAt: new Date() 
-        }
-      }
+      { $set: updateData }
     );
+
+    if (becomingPaid && order.orderGroupId) {
+      await collections.orders.updateMany(
+        { orderGroupId: order.orderGroupId },
+        { $set: { 
+          paymentStatus: 'paid', 
+          status: 'preparing',
+          paymentUpdatedAt: new Date() 
+        }}
+      );
+      logger.info(`Updated all orders in group ${order.orderGroupId} to paid and preparing status`);
+    }
+
+    if (becomingPaid) {
+      try {
+        if (order.orderGroupId) {
+          const groupOrders = await collections.orders.find({ orderGroupId: order.orderGroupId }).toArray();
+          
+          for (const groupOrder of groupOrders) {
+            await updateInventoryForPaidOrder(groupOrder);
+          }
+        } else {
+          await updateInventoryForPaidOrder(order);
+        }
+      } catch (inventoryError) {
+        logger.error(`Error updating inventory after payment: ${inventoryError.message}`);
+      }
+    }
 
     if (result.modifiedCount === 0) {
       return res.status(400).json({
@@ -317,7 +442,7 @@ router.patch('/orders/:id/payment', verifyToken, async (req, res) => {
     logger.info(`Payment status updated for order ID: ${id}`);
     res.json({
       success: true,
-      message: "Payment status updated successfully"
+      message: "Payment status and order details updated successfully"
     });
   } catch (error) {
     logger.error('Error updating payment status:', error);
@@ -398,7 +523,12 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
       date
     } = req.body;
     
-    logger.info(`Received bulk order: ${JSON.stringify(req.body, null, 2)}`);
+    logger.info(`Received bulk order: ${JSON.stringify({
+      itemCount: items?.length,
+      deliveryLocation,
+      paymentMethod,
+      paymentStatus
+    }, null, 2)}`);
     
     if (!phone) {
       logger.warn('Bulk order rejected: Missing phone number');
@@ -446,6 +576,10 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
     }
     
     const orderGroupId = new ObjectId();
+    const orderReference = generateOrderReference();
+    
+    const isPaid = paymentStatus === 'paid';
+    const initialStatus = isPaid ? 'preparing' : 'pending';
     
     const orderPromises = items.map(item => {
       const orderData = {
@@ -463,11 +597,13 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
         userEmail,
         phone,
         date,
-        orderReference: `TK-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 1000)}`, // Readable reference
+        orderReference: orderReference,
         orderGroupId: orderGroupId.toString(),
         createdAt: new Date(),
-        status: paymentMethod === 'online' && !paymentStatus ? 'processing' : 'pending',
+        status: initialStatus,
         paymentStatus: paymentStatus || 'unpaid',
+        paymentMethod: paymentMethod || 'online',
+        transactionRef: transactionRef || null,
       };
       
       return collections.orders.insertOne(orderData);
@@ -475,11 +611,45 @@ router.post('/bulk-order', verifyToken, async (req, res) => {
     
     await Promise.all(orderPromises);
     
-    logger.info(`Bulk order created with ${items.length} items. Group ID: ${orderGroupId}`);
+    if (isPaid) {
+      logger.info(`Paid order. Updating inventory for ${items.length} items`);
+      
+      for (const item of items) {
+        try {
+          const food = await collections.foods.findOne({ _id: new ObjectId(item.foodId) });
+          
+          if (!food) {
+            logger.warn(`Food item ${item.foodId} not found when updating inventory`);
+            continue;
+          }
+          
+          // Calculate new quantity
+          const currentQuantity = parseInt(food.foodQuantity) || 0;
+          const orderQuantity = parseInt(item.quantity) || 0;
+          const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+          
+          await collections.foods.updateOne(
+            { _id: new ObjectId(item.foodId) },
+            { $set: {
+              foodQuantity: newQuantity.toString(),
+              updatedAt: new Date(),
+              orderCount: (parseInt(food.orderCount) || 0) + 1
+            }}
+          );
+          
+          logger.info(`Updated inventory for ${food.foodName}: ${currentQuantity} → ${newQuantity}`);
+        } catch (inventoryError) {
+          logger.error(`Error updating inventory for item ${item.foodId}: ${inventoryError.message}`);
+
+        }
+      }
+    }
+    
+    logger.info(`Bulk order created with ${items.length} items. Group ID: ${orderGroupId}, Reference: ${orderReference}`);
     res.status(201).json({
       success: true,
       orderId: orderGroupId,
-      orderReference: `TK-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 1000)}`, // Readable reference for user
+      orderReference: orderReference,
       message: `Successfully placed ${items.length} orders`,
     });
     
@@ -508,19 +678,16 @@ router.get('/order/track', async (req, res) => {
     let order = null;
     let orderItems = [];
     
-    if (ObjectId.isValid(reference)) {
-      order = await collections.orders.findOne({ 
-        _id: new ObjectId(reference)
-      });
-      
-      if (!order) {
+    order = await collections.orders.findOne({
+      orderReference: reference
+    });
+    
+    if (order) {
+      logger.info(`Order found by orderReference: ${reference}`);
+      if (order.orderGroupId) {
         orderItems = await collections.orders.find({
-          orderGroupId: reference
+          orderGroupId: order.orderGroupId
         }).toArray();
-        
-        if (orderItems.length > 0) {
-          order = orderItems[0];
-        }
       }
     }
     
@@ -529,22 +696,38 @@ router.get('/order/track', async (req, res) => {
         transactionRef: reference
       });
       
-      if (order && order.orderGroupId) {
-        orderItems = await collections.orders.find({
-          orderGroupId: order.orderGroupId
-        }).toArray();
+      if (order) {
+        logger.info(`Order found by transactionRef: ${reference}`);
+        if (order.orderGroupId) {
+          orderItems = await collections.orders.find({
+            orderGroupId: order.orderGroupId
+          }).toArray();
+        }
       }
     }
     
-    if (!order) {
-      order = await collections.orders.findOne({
-        orderReference: reference
+    if (!order && ObjectId.isValid(reference)) {
+      order = await collections.orders.findOne({ 
+        _id: new ObjectId(reference)
       });
       
-      if (order && order.orderGroupId) {
+      if (order) {
+        logger.info(`Order found by _id: ${reference}`);
+        if (order.orderGroupId) {
+          orderItems = await collections.orders.find({
+            orderGroupId: order.orderGroupId
+          }).toArray();
+        }
+      } else {
+        // Try by orderGroupId
         orderItems = await collections.orders.find({
-          orderGroupId: order.orderGroupId
+          orderGroupId: reference
         }).toArray();
+        
+        if (orderItems.length > 0) {
+          order = orderItems[0];
+          logger.info(`Order found by orderGroupId: ${reference}`);
+        }
       }
     }
     
@@ -552,13 +735,17 @@ router.get('/order/track', async (req, res) => {
       logger.warn(`No order found with reference: ${reference}`);
       return res.status(404).json({
         success: false,
-        error: 'Order not found'
+        error: 'Order not found. Please check your tracking reference and try again.'
       });
     }
     
+    // Handle bulk orders (more than one item)
     if (orderItems.length > 1) {
       const subtotal = orderItems.reduce((sum, item) => 
         sum + parseFloat(item.totalPrice || 0), 0);
+      
+      const deliveryFeeTotal = orderItems.reduce((sum, item) => 
+        sum + parseFloat(item.deliveryFee || 0), 0);
       
       order = {
         ...order,
@@ -572,12 +759,14 @@ router.get('/order/track', async (req, res) => {
           status: item.status
         })),
         subtotal: subtotal.toFixed(2),
+        total: (subtotal + deliveryFeeTotal).toFixed(2),
+        deliveryFee: deliveryFeeTotal.toFixed(2),
         isGroupOrder: true,
         orderCount: orderItems.length
       };
     }
     
-    logger.info(`Order found: ${order._id}, status: ${order.status}`);
+    logger.info(`Order tracking successful: ${order._id}, status: ${order.status}, reference: ${order.orderReference}`);
     res.json({
       success: true,
       order
@@ -587,7 +776,8 @@ router.get('/order/track', async (req, res) => {
     logger.error('Error tracking order:', error);
     res.status(500).json({
       success: false,
-      error: 'Error tracking order'
+      error: 'Error tracking order. Please try again later.',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 });

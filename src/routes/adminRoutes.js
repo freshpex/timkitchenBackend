@@ -96,15 +96,50 @@ router.patch('/orders/:id/payment-status', verifyToken, async (req, res) => {
       });
     }
 
+    const becomingPaid = order.paymentStatus !== 'paid' && paymentStatus === 'paid';
+
+    const updateData = { 
+      paymentStatus, 
+      paymentUpdatedAt: new Date() 
+    };
+    
+    if (becomingPaid) {
+      updateData.status = 'preparing';
+      logger.info(`Order ${id} status updated to "preparing" after admin marked payment as paid`);
+    }
+
     const result = await collections.orders.updateOne(
       { _id: new ObjectId(id) },
-      { 
-        $set: { 
-          paymentStatus, 
-          paymentUpdatedAt: new Date() 
-        }
-      }
+      { $set: updateData }
     );
+
+    if (becomingPaid && order.orderGroupId) {
+      await collections.orders.updateMany(
+        { orderGroupId: order.orderGroupId },
+        { $set: { 
+          paymentStatus: 'paid', 
+          status: 'preparing',
+          paymentUpdatedAt: new Date() 
+        }}
+      );
+      logger.info(`Admin updated all orders in group ${order.orderGroupId} to paid and preparing status`);
+    }
+
+    if (becomingPaid) {
+      try {
+        if (order.orderGroupId) {
+          const groupOrders = await collections.orders.find({ orderGroupId: order.orderGroupId }).toArray();
+          
+          for (const groupOrder of groupOrders) {
+            await updateInventoryForPaidOrder(groupOrder);
+          }
+        } else {
+          await updateInventoryForPaidOrder(order);
+        }
+      } catch (inventoryError) {
+        logger.error(`Error updating inventory after admin payment update: ${inventoryError.message}`);
+      }
+    }
 
     if (result.modifiedCount === 0) {
       return res.status(400).json({
@@ -113,7 +148,7 @@ router.patch('/orders/:id/payment-status', verifyToken, async (req, res) => {
       });
     }
 
-    logger.info(`Payment status updated for order ID: ${id} by admin`);
+    logger.info(`Payment status updated by admin for order ID: ${id}`);
     res.json({
       success: true,
       message: "Payment status updated successfully"
