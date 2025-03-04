@@ -543,7 +543,6 @@ router.delete('/orders/:id', verifyToken, async (req, res) => {
     }
 });
 
-// Modify the bulk order route to accept guest orders
 router.post('/bulk-order', async (req, res) => {
   try {
     const { 
@@ -560,11 +559,16 @@ router.post('/bulk-order', async (req, res) => {
       email,
       userEmail,
       phone,
-      date,
-      isGuestOrder
+      date
     } = req.body;
     
-    // Validate required guest information
+    logger.info(`Received bulk order: ${JSON.stringify({
+      itemCount: items?.length,
+      deliveryLocation,
+      paymentMethod,
+      paymentStatus
+    }, null, 2)}`);
+    
     if (!phone) {
       logger.warn('Bulk order rejected: Missing phone number');
       return res.status(400).json({
@@ -573,11 +577,12 @@ router.post('/bulk-order', async (req, res) => {
       });
     }
     
-    if (isGuestOrder && !buyerName) {
-      logger.warn('Guest order rejected: Missing customer name');
+    const phoneRegex = /^\+?[0-9\s\-()]{7,15}$/;
+    if (!phoneRegex.test(phone)) {
+      logger.warn(`Bulk order rejected: Invalid phone number format: ${phone}`);
       return res.status(400).json({
         success: false,
-        error: "Customer name is required for guest orders"
+        error: "Invalid phone number format"
       });
     }
     
@@ -638,7 +643,6 @@ router.post('/bulk-order', async (req, res) => {
         paymentStatus: paymentStatus || 'unpaid',
         paymentMethod: paymentMethod || 'online',
         transactionRef: transactionRef || null,
-        isGuestOrder: isGuestOrder || false
       };
       
       return collections.orders.insertOne(orderData);

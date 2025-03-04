@@ -183,9 +183,8 @@ const getFoodForUpdate = async (req, res) => {
       return res.status(404).json({ error: "Food not found" });
     }
 
-    // Verify ownership
-    if (food.email !== req.user.email) {
-      return res.status(403).json({ error: "Unauthorized: You can only update your own foods" });
+    if (food.email !== req.user.email && req.user.role !== 'admin') {
+      return res.status(403).json({ error: "Unauthorized: You can only update your own foods unless you're an admin" });
     }
 
     res.json(food);
