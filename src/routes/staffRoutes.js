@@ -27,6 +27,9 @@ router.get('/dashboard', verifyToken, checkStaff, async (req, res) => {
         message: 'User not found'
       });
     }
+
+    // Determine if user is admin or manager - they get access to more data
+    const isAdminOrManager = user.role === 'admin' || user.role === 'manager';
     
     const responseData = {
       success: true,
@@ -60,10 +63,14 @@ router.get('/dashboard', verifyToken, checkStaff, async (req, res) => {
       const thirtyDaysAgo = new Date();
       thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
       
+      // For regular staff, filter activities to only their own
+      const emailFilter = isAdminOrManager ? {} : { email: userEmail };
+      
+      // Fetch sign-ins
       try {
         responseData.activity.signIns = await collections.staffActivity
           .find({ 
-            email: userEmail, 
+            ...emailFilter,
             activityType: 'auth_signin',
             timestamp: { $gte: thirtyDaysAgo }
           })
@@ -74,10 +81,11 @@ router.get('/dashboard', verifyToken, checkStaff, async (req, res) => {
         responseData.activity.signIns = [];
       }
       
+      // Fetch food activities
       try {
         responseData.activity.food = await collections.staffActivity
           .find({ 
-            email: userEmail, 
+            ...emailFilter,
             activityType: 'food_added',
             timestamp: { $gte: thirtyDaysAgo }
           })
@@ -88,10 +96,11 @@ router.get('/dashboard', verifyToken, checkStaff, async (req, res) => {
         responseData.activity.food = [];
       }
       
+      // Fetch order activities
       try {
         responseData.activity.orders = await collections.staffActivity
           .find({ 
-            email: userEmail, 
+            ...emailFilter,
             $or: [
               { activityType: 'order_created' },
               { activityType: 'order_status_updated' },
@@ -106,9 +115,10 @@ router.get('/dashboard', verifyToken, checkStaff, async (req, res) => {
         responseData.activity.orders = [];
       }
       
+      // Recent activities
       try {
         responseData.activity.recent = await collections.staffActivity
-          .find({ email: userEmail })
+          .find({ ...emailFilter })
           .sort({ timestamp: -1 })
           .limit(10)
           .toArray();
@@ -117,6 +127,7 @@ router.get('/dashboard', verifyToken, checkStaff, async (req, res) => {
         responseData.activity.recent = [];
       }
       
+      // Calculate stats
       responseData.today.signIns = responseData.activity.signIns.filter(
         a => new Date(a.timestamp) >= today
       ).length;
@@ -342,7 +353,6 @@ router.get('/orders', verifyToken, checkStaff, async (req, res) => {
       }
     }
     
-    // Set sort direction
     const sortDirection = sort.toLowerCase() === 'asc' ? 1 : -1;
     
     const orders = await collections.orders
@@ -730,5 +740,160 @@ async function updateDrinkInventory(order) {
     throw inventoryError;
   }
 }
+
+// Add new routes for admin/manager to access team data
+router.get('/team', verifyToken, async (req, res) => {
+  try {
+    const user = await collections.users.findOne({ email: req.user.email });
+    
+    if (!user || (user.role !== 'admin' && user.role !== 'manager')) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: Admin or manager role required'
+      });
+    }
+    
+    const staffUsers = await collections.users
+      .find({ role: { $in: ['admin', 'manager', 'chef', 'cashier'] } })
+      .project({ password: 0 })
+      .toArray();
+    
+    const staffWithActivity = await Promise.all(staffUsers.map(async (staff) => {
+      const lastActivity = await collections.staffActivity
+        .find({ email: staff.email })
+        .sort({ timestamp: -1 })
+        .limit(1)
+        .toArray();
+      
+      return {
+        ...staff,
+        lastActive: lastActivity.length > 0 ? lastActivity[0].timestamp : null
+      };
+    }));
+    
+    res.json({
+      success: true,
+      staff: staffWithActivity
+    });
+  } catch (error) {
+    logger.error(`Error fetching team data: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching team data'
+    });
+  }
+});
+
+// Get staff members (for managers - similar to admin route but for staff only)
+router.get('/members', verifyToken, async (req, res) => {
+  try {
+    const user = await collections.users.findOne({ email: req.user.email });
+    
+    if (!user || (user.role !== 'admin' && user.role !== 'manager')) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: Only admins and managers can view staff members'
+      });
+    }
+    
+    const staffUsers = await collections.users
+      .find({ role: { $in: ['admin', 'manager', 'chef', 'cashier'] } })
+      .project({ password: 0 })
+      .toArray();
+    
+    // For each staff member, get their last activity
+    const staffWithActivity = await Promise.all(staffUsers.map(async (staff) => {
+      const lastActivity = await collections.staffActivity
+        .find({ email: staff.email })
+        .sort({ timestamp: -1 })
+        .limit(1)
+        .toArray();
+      
+      return {
+        ...staff,
+        lastActive: lastActivity.length > 0 ? lastActivity[0].timestamp : null
+      };
+    }));
+    
+    res.json({
+      success: true,
+      users: staffWithActivity
+    });
+  } catch (error) {
+    logger.error(`Error fetching staff members: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching staff members'
+    });
+  }
+});
+
+// Get activity summary for managers
+router.get('/activities/summary', verifyToken, async (req, res) => {
+  try {
+    const user = await collections.users.findOne({ email: req.user.email });
+    
+    if (!user || (user.role !== 'admin' && user.role !== 'manager')) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied: Only admins and managers can view activity summaries'
+      });
+    }
+    
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    
+    const ordersCreated = await collections.staffActivity.countDocuments({
+      activityType: 'order_created',
+      timestamp: { $gte: thirtyDaysAgo }
+    });
+    
+    const foodAdded = await collections.staffActivity.countDocuments({
+      activityType: 'food_added',
+      timestamp: { $gte: thirtyDaysAgo }
+    });
+    
+    const statusUpdates = await collections.staffActivity.countDocuments({
+      $or: [
+        { activityType: 'order_status_updated' },
+        { activityType: 'order_payment_updated' }
+      ],
+      timestamp: { $gte: thirtyDaysAgo }
+    });
+    
+    const uniqueUsersPipeline = [
+      { 
+        $match: { 
+          timestamp: { $gte: thirtyDaysAgo } 
+        }
+      },
+      {
+        $group: {
+          _id: "$email"
+        }
+      },
+      {
+        $count: "activeUserCount"
+      }
+    ];
+    
+    const uniqueUsersResult = await collections.staffActivity.aggregate(uniqueUsersPipeline).toArray();
+    const activeUsersCount = uniqueUsersResult.length > 0 ? uniqueUsersResult[0].activeUserCount : 0;
+    
+    res.json({
+      success: true,
+      ordersCreated,
+      foodAdded,
+      statusUpdates,
+      activeUsers: activeUsersCount
+    });
+  } catch (error) {
+    logger.error(`Error fetching activity summary: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching activity summary'
+    });
+  }
+});
 
 module.exports = router;

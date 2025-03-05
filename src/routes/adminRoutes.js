@@ -842,4 +842,102 @@ router.post('/create-order', verifyToken, checkAdmin, async (req, res) => {
   }
 });
 
+// Route for activity summaries
+router.get('/activities/summary', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    
+    const ordersCreated = await collections.staffActivity.countDocuments({
+      activityType: 'order_created',
+      timestamp: { $gte: thirtyDaysAgo }
+    });
+    
+    const foodAdded = await collections.staffActivity.countDocuments({
+      activityType: 'food_added',
+      timestamp: { $gte: thirtyDaysAgo }
+    });
+    
+    const statusUpdates = await collections.staffActivity.countDocuments({
+      $or: [
+        { activityType: 'order_status_updated' },
+        { activityType: 'order_payment_updated' }
+      ],
+      timestamp: { $gte: thirtyDaysAgo }
+    });
+    
+    const uniqueUsersPipeline = [
+      { 
+        $match: { 
+          timestamp: { $gte: thirtyDaysAgo } 
+        }
+      },
+      {
+        $group: {
+          _id: "$email"
+        }
+      },
+      {
+        $count: "activeUserCount"
+      }
+    ];
+    
+    const uniqueUsersResult = await collections.staffActivity.aggregate(uniqueUsersPipeline).toArray();
+    const activeUsersCount = uniqueUsersResult.length > 0 ? uniqueUsersResult[0].activeUserCount : 0;
+    
+    res.json({
+      success: true,
+      ordersCreated,
+      foodAdded,
+      statusUpdates,
+      activeUsers: activeUsersCount
+    });
+  } catch (error) {
+    logger.error(`Error fetching activity summary: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching activity summary'
+    });
+  }
+});
+
+// Get all activity for specific staff member (for managers/admins)
+router.get('/staff/:email/activity', verifyToken, async (req, res) => {
+  try {
+    const { email } = req.params;
+    
+    const user = await collections.users.findOne({ email: req.user.email });
+    if (user.role !== 'admin' && user.role !== 'manager' && req.user.email !== email) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied'
+      });
+    }
+    
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    
+    const activity = await collections.staffActivity
+      .find({ 
+        email,
+        timestamp: { $gte: thirtyDaysAgo }
+      })
+      .sort({ timestamp: -1 })
+      .toArray();
+    
+    res.json({
+      success: true,
+      email,
+      count: activity.length,
+      activity
+    });
+  } catch (error) {
+    logger.error(`Error fetching staff activity: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching activity data'
+    });
+  }
+});
+
 module.exports = router;
