@@ -6,7 +6,6 @@ const verifyToken = require('../middleware/verifyToken');
 const logger = require('../utils/logger');
 const { ObjectId } = require('mongodb');
 const { upload, uploadToSupabase } = require('../middleware/upload');
-const { generateOrderReference } = require('../utils/orderUtils');
 
 router.post('/addDrink', verifyToken, upload.single('drinkImage'), uploadToSupabase, async (req, res) => {
     try {
@@ -141,66 +140,6 @@ router.get('/topSellingDrinks', async (req, res) => {
 router.get('/drinks/:id', drinkController.getDrinkById);
 router.get('/topDrink/:id', drinkController.getTopDrinkById);
 
-// Purchase routes
-router.post('/purchaseDrink', verifyToken, async (req, res) => {
-  try {
-    const orderReference = generateOrderReference();
-    
-    // Determine if order is being paid immediately
-    const isPaid = req.body.paymentStatus === 'paid';
-    
-    const order = {
-      ...req.body,
-      orderReference,
-      createdAt: new Date(),
-      status: isPaid ? 'preparing' : 'pending', // Set to preparing if paid
-      paymentStatus: req.body.paymentStatus || 'unpaid'
-    };
-    
-    const result = await collections.orders.insertOne(order);
-    
-    // If order is being paid immediately, update inventory
-    if (isPaid && order.drinkId && order.quantity) {
-      try {
-        const drink = await collections.drinks.findOne({ _id: new ObjectId(order.drinkId) });
-        
-        if (drink) {
-          // Calculate new quantity
-          const currentQuantity = parseInt(drink.drinkQuantity) || 0;
-          const orderQuantity = parseInt(order.quantity) || 0;
-          const newQuantity = Math.max(0, currentQuantity - orderQuantity);
-          
-          // Update drink quantity in database
-          await collections.drinks.updateOne(
-            { _id: new ObjectId(order.drinkId) },
-            { $set: {
-              drinkQuantity: newQuantity.toString(),
-              updatedAt: new Date(),
-              orderCount: (parseInt(drink.orderCount) || 0) + 1
-            }}
-          );
-          
-          logger.info(`Updated inventory for ${drink.drinkName}: ${currentQuantity} → ${newQuantity}`);
-        }
-      } catch (inventoryError) {
-        logger.error(`Error updating inventory: ${inventoryError.message}`);
-        // Don't fail the order if inventory update has issues
-      }
-    }
-    
-    logger.info(`Single order created with reference: ${orderReference}`);
-    res.status(201).json({
-      success: true,
-      orderId: result.insertedId,
-      orderReference: orderReference
-    });
-  } catch (error) {
-    logger.error('Error creating purchase order:', error);
-    res.status(500).json({ error: "Error creating purchase order" });
-  }
-});
-
-
 // Get top drink by ID
 router.get('/topDrink/:id', verifyToken, async (req, res) => {
     try {
@@ -292,40 +231,5 @@ router.patch('/drinks/:id', async (req, res) => {
     });
   }
 });
-
-async function updateInventoryForPaidOrder(order) {
-  if (!order.drinkId || !order.quantity) {
-    logger.warn(`Cannot update inventory for order ${order._id}: missing drinkId or quantity`);
-    return;
-  }
-
-  try {
-    const drink = await collections.drinks.findOne({ _id: new ObjectId(order.drinkId) });
-    
-    if (!drink) {
-      logger.warn(`Drink item ${order.drinkId} not found when updating inventory for order ${order._id}`);
-      return;
-    }
-
-    const currentQuantity = parseInt(drink.drinkQuantity) || 0;
-    const orderQuantity = parseInt(order.quantity) || 0;
-    const newQuantity = Math.max(0, currentQuantity - orderQuantity);
-
-    await collections.drinks.updateOne(
-      { _id: new ObjectId(order.drinkId) },
-      { $set: {
-        drinkQuantity: newQuantity.toString(),
-        updatedAt: new Date(),
-        orderCount: (parseInt(drink.orderCount) || 0) + 1
-      }}
-    );
-
-    logger.info(`Updated inventory for ${drink.drinkName}: ${currentQuantity} → ${newQuantity} after order ${order._id}`);
-  } catch (error) {
-    logger.error(`Failed to update inventory for order ${order._id}: ${error.message}`);
-    throw error;
-  }
-}
-
 
 module.exports = router;

@@ -11,6 +11,7 @@ const adminRoutes = require('./routes/adminRoutes');
 const staffRoutes = require('./routes/staffRoutes');
 const analyticsRoutes = require('./routes/analyticsRoutes');
 const rawMaterialsRoutes = require('./routes/rawMaterialsRoutes');
+const orderRoutes = require('./routes/orderRoutes');
 
 const app = express();
 
@@ -36,6 +37,7 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/staff', staffRoutes);
 app.use('/api/admin', analyticsRoutes);
 app.use('/api/staff', rawMaterialsRoutes);
+app.use('/api', orderRoutes);
 
 // Base route
 app.get('/', (req, res) => {

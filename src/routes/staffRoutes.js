@@ -19,7 +19,6 @@ router.get('/dashboard', verifyToken, checkStaff, async (req, res) => {
       logger.warn(`Failed to log dashboard access: ${logError.message}`);
     }
     
-    // Check for user
     const user = await collections.users.findOne({ email: userEmail });
     
     if (!user) {
@@ -118,7 +117,6 @@ router.get('/dashboard', verifyToken, checkStaff, async (req, res) => {
         responseData.activity.recent = [];
       }
       
-      // Calculate count metrics
       responseData.today.signIns = responseData.activity.signIns.filter(
         a => new Date(a.timestamp) >= today
       ).length;

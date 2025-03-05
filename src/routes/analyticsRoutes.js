@@ -169,7 +169,6 @@ router.get('/sales-breakdown', verifyToken, checkAdmin, async (req, res) => {
       methodCounts[method].amount += parseFloat(order.totalPrice) || 0;
     });
     
-    // Convert to array format
     Object.entries(methodCounts).forEach(([method, data]) => {
       paymentMethodSummary.push({
         paymentMethod: method,
@@ -634,7 +633,6 @@ router.get('/sales-summary', verifyToken, checkAdmin, async (req, res) => {
       totalAmount += totalPrice;
     });
     
-    // Sort by date (newest first)
     itemSummary.sort((a, b) => new Date(b.date) - new Date(a.date));
     
     res.json({
@@ -661,7 +659,6 @@ router.get('/staff-activities', verifyToken, checkAdmin, async (req, res) => {
   try {
     const { startDate, endDate, type, search } = req.query;
     
-    // Create date range filters
     const end = endDate ? new Date(endDate) : new Date();
     end.setHours(23, 59, 59, 999);
     
@@ -685,7 +682,6 @@ router.get('/staff-activities', verifyToken, checkAdmin, async (req, res) => {
     
     logger.info(`Fetching staff activities from ${start.toISOString()} to ${end.toISOString()}`);
     
-    // Make sure the staffActivity collection exists
     if (!collections.staffActivity) {
       return res.json({
         success: true,
@@ -757,7 +753,6 @@ router.delete('/staff-activities/:id', verifyToken, checkAdmin, async (req, res)
       });
     }
     
-    // Check if the activity exists
     const activity = await collections.staffActivity.findOne({ _id: new ObjectId(id) });
     
     if (!activity) {
@@ -794,7 +789,7 @@ router.delete('/staff-activities/:id', verifyToken, checkAdmin, async (req, res)
         deletedActivityEmail: activity.email,
         deletedActivityTimestamp: activity.timestamp
       },
-      isDeletionRecord: true // Special flag to mark as undeletable
+      isDeletionRecord: true
     };
     
     await collections.staffActivity.insertOne(deletionRecord);
