@@ -295,7 +295,6 @@ router.get('/orders', verifyToken, checkStaff, async (req, res) => {
   try {
     await logStaffActivity(req, req.user, 'orders_viewed');
     
-    // Get all orders
     const orders = await collections.orders.find().toArray();
     
     res.json({
@@ -339,20 +338,34 @@ router.patch('/orders/:id/status', verifyToken, checkStaff, async (req, res) => 
       updatedBy: req.user.email
     };
     
-    // Handle payment status update
+    const orderStatusSequence = ['pending', 'preparing', 'ready', 'delivered'];
+    const paymentStatusSequence = ['unpaid', 'processing', 'paid'];
+    
     if (paymentStatus) {
-      if (!['pending', 'paid', 'refunded', 'failed'].includes(paymentStatus)) {
+      if (!['pending', 'paid', 'refunded', 'failed', 'processing'].includes(paymentStatus)) {
         return res.status(400).json({
           success: false,
           message: 'Invalid payment status value'
         });
       }
       
-      const oldPaymentStatus = order.paymentStatus;
+      const oldPaymentStatus = order.paymentStatus || 'unpaid';
+      
+      const oldIndex = paymentStatusSequence.indexOf(oldPaymentStatus);
+      const newIndex = paymentStatusSequence.indexOf(paymentStatus);
+      
+      // Prevent moving backward in payment status
+      if (oldIndex > newIndex) {
+        return res.status(400).json({
+          success: false,
+          message: `Cannot change payment status backward from '${oldPaymentStatus}' to '${paymentStatus}'`
+        });
+      }
+      
       updateFields.paymentStatus = paymentStatus;
       
       if (paymentStatus === 'paid' && oldPaymentStatus !== 'paid') {
-        updateFields.status = 'preparing';
+        updateFields.status = order.status === 'pending' ? 'preparing' : order.status;
       }
       
       await logStaffActivity(req, req.user, 'order_payment_updated', {
@@ -378,7 +391,32 @@ router.patch('/orders/:id/status', verifyToken, checkStaff, async (req, res) => 
         });
       }
       
-      const oldStatus = order.status;
+      const oldStatus = order.status || 'pending';
+      
+      if (oldStatus === 'cancelled') {
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot change status once an order has been cancelled'
+        });
+      }
+      
+      // Check if trying to move backward in order status progression
+      // Only check if both statuses are in the normal flow (not cancelled)
+      if (status !== 'cancelled' && 
+          orderStatusSequence.includes(oldStatus) && 
+          orderStatusSequence.includes(status)) {
+        
+        const oldIndex = orderStatusSequence.indexOf(oldStatus);
+        const newIndex = orderStatusSequence.indexOf(status);
+        
+        if (newIndex < oldIndex) {
+          return res.status(400).json({
+            success: false,
+            message: `Cannot change order status backward from '${oldStatus}' to '${status}'`
+          });
+        }
+      }
+      
       if (status) updateFields.status = status;
       
       if (oldStatus !== updateFields.status) {
@@ -444,7 +482,6 @@ router.post('/create-order', verifyToken, checkStaff, async (req, res) => {
       updatedAt: new Date()
     };
     
-    // Modify required fields validation
     const requiredFields = ['buyerName', 'foodId', 'foodName', 'foodPrice', 'quantity', 'deliveryLocation', 'paymentStatus'];
     const missingFields = requiredFields.filter(field => !orderData[field]);
     
