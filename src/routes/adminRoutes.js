@@ -11,7 +11,7 @@ const { generateOrderReference } = require('../utils/orderUtils');
 router.get('/orders', verifyToken, checkAdmin, async (req, res) => {
   try {
     const { 
-      sort = 'desc',           // Default to descending (newest first)
+      sort = 'desc',
       itemType,
       status,
       payment,
@@ -435,6 +435,62 @@ router.get('/foods', verifyToken, checkAdmin, async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Error fetching foods'
+    });
+  }
+});
+
+// Delete any drink item (admin only)
+router.delete('/drinks/:id', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid drink ID format'
+      });
+    }
+    
+    const result = await collections.drinks.deleteOne({
+      _id: new ObjectId(id)
+    });
+    
+    if (result.deletedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Drink item not found'
+      });
+    }
+    
+    logger.info(`Drink item deleted by admin: ${id}`);
+    res.json({
+      success: true,
+      message: 'Drink item deleted successfully'
+    });
+  } catch (error) {
+    logger.error(`Error deleting drink item: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error deleting drink item'
+    });
+  }
+});
+
+// Get all drinks (admin only)
+router.get('/drinks', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const drinks = await collections.drinks.find().toArray();
+    
+    res.json({
+      success: true,
+      count: drinks.length,
+      drinks
+    });
+  } catch (error) {
+    logger.error(`Error fetching all drinks: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching drinks'
     });
   }
 });

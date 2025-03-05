@@ -8,15 +8,7 @@ const { ObjectId } = require('mongodb');
 const { upload, uploadToSupabase } = require('../middleware/upload');
 
 router.post('/addFood', verifyToken, upload.single('foodImage'), uploadToSupabase, async (req, res) => {
-    try {
-        if (!req.file) {
-            logger.warn('Food image upload attempted but no file was provided');
-            return res.status(400).json({
-                success: false,
-                error: 'No image file provided'
-            });
-        }
-        
+    try {        
         const user = await collections.users.findOne({ email: req.user.email });
         const isStaff = ['admin', 'manager', 'chef', 'cashier'].includes(user?.role);
         
@@ -26,8 +18,7 @@ router.post('/addFood', verifyToken, upload.single('foodImage'), uploadToSupabas
                 error: 'Unauthorized: Only staff can add food items'
             });
         }
-        
-        const foodImageUrl = req.file.url;
+        const foodImageUrl = req.file ? req.file.url : req.body.drinkImage;
 
         const foodItem = {
             ...req.body,
