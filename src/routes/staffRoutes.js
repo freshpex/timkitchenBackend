@@ -288,16 +288,82 @@ router.get('/foods', verifyToken, checkStaff, async (req, res) => {
   }
 });
 
-// Get all orders (staff access)
+// Get all orders (staff access) - updated to handle food and drink items
 router.get('/orders', verifyToken, checkStaff, async (req, res) => {
   try {
     await logStaffActivity(req, req.user, 'orders_viewed');
     
-    const orders = await collections.orders.find().toArray();
+    const { 
+      sort = 'desc',
+      itemType,
+      status,
+      payment,
+      date,
+      dateStart,
+      dateEnd
+    } = req.query;
+    
+    const query = {};
+    
+    if (itemType === 'food') {
+      query.foodId = { $exists: true };
+      query.drinkId = { $exists: false };
+    } else if (itemType === 'drink') {
+      query.drinkId = { $exists: true };
+      query.foodId = { $exists: false };
+    }
+    
+    if (status) {
+      query.status = status;
+    }
+    
+    if (payment) {
+      query.paymentStatus = payment;
+    }
+    
+    if (date) {
+      const startDate = new Date(date);
+      const endDate = new Date(date);
+      endDate.setHours(23, 59, 59, 999);
+      
+      query.createdAt = { $gte: startDate, $lte: endDate };
+    } else if (dateStart || dateEnd) {
+      query.createdAt = {};
+      
+      if (dateStart) {
+        const startDate = new Date(dateStart);
+        query.createdAt.$gte = startDate;
+      }
+      
+      if (dateEnd) {
+        const endDate = new Date(dateEnd);
+        endDate.setHours(23, 59, 59, 999);
+        query.createdAt.$lte = endDate;
+      }
+    }
+    
+    // Set sort direction
+    const sortDirection = sort.toLowerCase() === 'asc' ? 1 : -1;
+    
+    const orders = await collections.orders
+      .find(query)
+      .sort({ createdAt: sortDirection })
+      .toArray();
+    
+    const foodCount = orders.filter(order => order.foodId && !order.drinkId).length;
+    const drinkCount = orders.filter(order => order.drinkId && !order.foodId).length;
+    const mixedCount = orders.filter(order => order.foodId && order.drinkId).length;
+    
+    logger.info(`Staff ${req.user.email} fetched ${orders.length} orders (${foodCount} food, ${drinkCount} drink, ${mixedCount} mixed)`);
     
     res.json({
       success: true,
       count: orders.length,
+      stats: {
+        foodCount,
+        drinkCount,
+        mixedCount
+      },
       orders
     });
   } catch (error) {
@@ -352,7 +418,6 @@ router.patch('/orders/:id/status', verifyToken, checkStaff, async (req, res) => 
       const oldIndex = paymentStatusSequence.indexOf(oldPaymentStatus);
       const newIndex = paymentStatusSequence.indexOf(paymentStatus);
       
-      // Prevent moving backward in payment status
       if (oldIndex > newIndex) {
         return res.status(400).json({
           success: false,
@@ -398,8 +463,6 @@ router.patch('/orders/:id/status', verifyToken, checkStaff, async (req, res) => 
         });
       }
       
-      // Check if trying to move backward in order status progression
-      // Only check if both statuses are in the normal flow (not cancelled)
       if (status !== 'cancelled' && 
           orderStatusSequence.includes(oldStatus) && 
           orderStatusSequence.includes(status)) {
@@ -437,6 +500,59 @@ router.patch('/orders/:id/status', verifyToken, checkStaff, async (req, res) => 
         success: false,
         message: 'No valid status or payment status provided'
       });
+    }
+    
+    // Handle inventory updates for both food and drink
+    if (paymentStatus === 'paid' && oldPaymentStatus !== 'paid') {
+      if (order.foodId) {
+        try {
+          const food = await collections.foods.findOne({ _id: new ObjectId(order.foodId) });
+          
+          if (food) {
+            const currentQuantity = parseInt(food.foodQuantity) || 0;
+            const orderQuantity = parseInt(order.quantity) || 0;
+            const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+            
+            await collections.foods.updateOne(
+              { _id: new ObjectId(order.foodId) },
+              { $set: {
+                foodQuantity: newQuantity.toString(),
+                updatedAt: new Date(),
+                orderCount: (parseInt(food.orderCount) || 0) + 1
+              }}
+            );
+            
+            logger.info(`Updated food inventory for ${food.foodName}: ${currentQuantity} → ${newQuantity}`);
+          }
+        } catch (inventoryError) {
+          logger.error(`Error updating food inventory: ${inventoryError.message}`);
+        }
+      }
+      
+      if (order.drinkId) {
+        try {
+          const drink = await collections.drinks.findOne({ _id: new ObjectId(order.drinkId) });
+          
+          if (drink) {
+            const currentQuantity = parseInt(drink.drinkQuantity) || 0;
+            const orderQuantity = parseInt(order.quantity) || 0;
+            const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+            
+            await collections.drinks.updateOne(
+              { _id: new ObjectId(order.drinkId) },
+              { $set: {
+                drinkQuantity: newQuantity.toString(),
+                updatedAt: new Date(),
+                orderCount: (parseInt(drink.orderCount) || 0) + 1
+              }}
+            );
+            
+            logger.info(`Updated drink inventory for ${drink.drinkName}: ${currentQuantity} → ${newQuantity}`);
+          }
+        } catch (inventoryError) {
+          logger.error(`Error updating drink inventory: ${inventoryError.message}`);
+        }
+      }
     }
     
     const result = await collections.orders.updateOne(
@@ -480,7 +596,26 @@ router.post('/create-order', verifyToken, checkStaff, async (req, res) => {
       updatedAt: new Date()
     };
     
-    const requiredFields = ['buyerName', 'foodId', 'foodName', 'foodPrice', 'quantity', 'deliveryLocation', 'paymentStatus'];
+    const isFood = !!orderData.foodId;
+    const isDrink = !!orderData.drinkId;
+    
+    let requiredFields = ['buyerName', 'quantity', 'deliveryLocation', 'paymentStatus'];
+    
+    if (isFood) {
+      requiredFields = [...requiredFields, 'foodId', 'foodName', 'foodPrice'];
+    }
+    
+    if (isDrink) {
+      requiredFields = [...requiredFields, 'drinkId', 'drinkName', 'drinkPrice'];
+    }
+    
+    if (!isFood && !isDrink) {
+      return res.status(400).json({
+        success: false,
+        message: 'Order must include either food or drink items'
+      });
+    }
+    
     const missingFields = requiredFields.filter(field => !orderData[field]);
     
     if (missingFields.length > 0) {
@@ -501,28 +636,13 @@ router.post('/create-order', verifyToken, checkStaff, async (req, res) => {
       orderData.fullAddress = 'Address not provided';
     }
     
-    if (orderData.foodId && orderData.quantity && orderData.paymentStatus === 'paid') {
-      try {
-        const food = await collections.foods.findOne({ _id: new ObjectId(orderData.foodId) });
-        
-        if (food) {
-          const currentQuantity = parseInt(food.foodQuantity) || 0;
-          const orderQuantity = parseInt(orderData.quantity) || 0;
-          const newQuantity = Math.max(0, currentQuantity - orderQuantity);
-          
-          await collections.foods.updateOne(
-            { _id: new ObjectId(orderData.foodId) },
-            { $set: {
-              foodQuantity: newQuantity.toString(),
-              updatedAt: new Date(),
-              orderCount: (parseInt(food.orderCount) || 0) + 1
-            }}
-          );
-          
-          logger.info(`Updated inventory for ${food.foodName}: ${currentQuantity} → ${newQuantity} after staff order`);
-        }
-      } catch (inventoryError) {
-        logger.error(`Error updating inventory: ${inventoryError.message}`);
+    if (orderData.paymentStatus === 'paid') {
+      if (isFood) {
+        await updateFoodInventory(orderData);
+      }
+      
+      if (isDrink) {
+        await updateDrinkInventory(orderData);
       }
     }
     
@@ -557,5 +677,58 @@ router.post('/create-order', verifyToken, checkStaff, async (req, res) => {
     });
   }
 });
+
+// Helper functions for inventory management
+async function updateFoodInventory(order) {
+  try {
+    const food = await collections.foods.findOne({ _id: new ObjectId(order.foodId) });
+    
+    if (food) {
+      const currentQuantity = parseInt(food.foodQuantity) || 0;
+      const orderQuantity = parseInt(order.quantity) || 0;
+      const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+      
+      await collections.foods.updateOne(
+        { _id: new ObjectId(order.foodId) },
+        { $set: {
+          foodQuantity: newQuantity.toString(),
+          updatedAt: new Date(),
+          orderCount: (parseInt(food.orderCount) || 0) + 1
+        }}
+      );
+      
+      logger.info(`Updated inventory for ${food.foodName}: ${currentQuantity} → ${newQuantity}`);
+    }
+  } catch (inventoryError) {
+    logger.error(`Error updating food inventory: ${inventoryError.message}`);
+    throw inventoryError;
+  }
+}
+
+async function updateDrinkInventory(order) {
+  try {
+    const drink = await collections.drinks.findOne({ _id: new ObjectId(order.drinkId) });
+    
+    if (drink) {
+      const currentQuantity = parseInt(drink.drinkQuantity) || 0;
+      const orderQuantity = parseInt(order.quantity) || 0;
+      const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+      
+      await collections.drinks.updateOne(
+        { _id: new ObjectId(order.drinkId) },
+        { $set: {
+          drinkQuantity: newQuantity.toString(),
+          updatedAt: new Date(),
+          orderCount: (parseInt(drink.orderCount) || 0) + 1
+        }}
+      );
+      
+      logger.info(`Updated inventory for ${drink.drinkName}: ${currentQuantity} → ${newQuantity}`);
+    }
+  } catch (inventoryError) {
+    logger.error(`Error updating drink inventory: ${inventoryError.message}`);
+    throw inventoryError;
+  }
+}
 
 module.exports = router;

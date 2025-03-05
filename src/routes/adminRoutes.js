@@ -5,29 +5,84 @@ const { collections } = require('../config/database');
 const verifyToken = require('../middleware/verifyToken');
 const { checkAdmin } = require('../middleware/checkRole');
 const logger = require('../utils/logger');
+const { generateOrderReference } = require('../utils/orderUtils');
 
-// Helper function to generate order reference
-const generateOrderReference = () => {
-  const timestamp = new Date().getTime().toString().slice(-6);
-  const random = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
-  return `TK${timestamp}${random}`;
-};
-
-// Get all orders (admin only)
+// Get all orders (admin only) with filtering and sorting
 router.get('/orders', verifyToken, checkAdmin, async (req, res) => {
   try {
-    const orders = await collections.orders.find().toArray();
+    const { 
+      sort = 'desc',           // Default to descending (newest first)
+      itemType,
+      status,
+      payment,
+      dateStart,
+      dateEnd
+    } = req.query;
+    
+    // Build the query
+    const query = {};
+    
+    // Filter by item type if specified
+    if (itemType === 'food') {
+      query.foodId = { $exists: true };
+      query.drinkId = { $exists: false };
+    } else if (itemType === 'drink') {
+      query.drinkId = { $exists: true };
+      query.foodId = { $exists: false };
+    }
+    
+    if (status) {
+      query.status = status;
+    }
+    
+    if (payment) {
+      query.paymentStatus = payment;
+    }
+    
+    if (dateStart || dateEnd) {
+      query.createdAt = {};
+      
+      if (dateStart) {
+        const startDate = new Date(dateStart);
+        query.createdAt.$gte = startDate;
+      }
+      
+      if (dateEnd) {
+        const endDate = new Date(dateEnd);
+        endDate.setHours(23, 59, 59, 999);
+        query.createdAt.$lte = endDate;
+      }
+    }
+    
+    const sortDirection = sort.toLowerCase() === 'asc' ? 1 : -1;
+    
+    const orders = await collections.orders
+      .find(query)
+      .sort({ createdAt: sortDirection })
+      .toArray();
+    
+    const foodCount = orders.filter(order => order.foodId && !order.drinkId).length;
+    const drinkCount = orders.filter(order => order.drinkId && !order.foodId).length;
+    const mixedCount = orders.filter(order => order.foodId && order.drinkId).length;
+    
+    logger.info(`Admin ${req.user.email} fetched ${orders.length} orders (${foodCount} food, ${drinkCount} drink, ${mixedCount} mixed)`);
     
     res.json({
       success: true,
       count: orders.length,
+      stats: {
+        foodCount,
+        drinkCount,
+        mixedCount
+      },
       orders
     });
   } catch (error) {
     logger.error(`Error fetching all orders: ${error.message}`);
     res.status(500).json({
       success: false,
-      message: 'Error fetching orders'
+      message: 'Error fetching orders',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
 });
@@ -66,6 +121,57 @@ router.patch('/orders/:id/status', verifyToken, checkAdmin, async (req, res) => 
         success: false,
         message: 'Order not found'
       });
+    }
+    
+    const order = await collections.orders.findOne({ _id: new ObjectId(id) });
+    
+    if (status === 'cancelled' && order && order.paymentStatus === 'paid' && order.status !== 'cancelled') {
+      // Restore inventory for food
+      if (order.foodId) {
+        try {
+          const food = await collections.foods.findOne({ _id: new ObjectId(order.foodId) });
+          if (food) {
+            const currentQuantity = parseInt(food.foodQuantity) || 0;
+            const orderQuantity = parseInt(order.quantity) || 0;
+            const newQuantity = currentQuantity + orderQuantity;
+            
+            await collections.foods.updateOne(
+              { _id: new ObjectId(order.foodId) },
+              { $set: {
+                foodQuantity: newQuantity.toString(),
+                updatedAt: new Date()
+              }}
+            );
+            
+            logger.info(`Restored food inventory for cancelled order: ${food.foodName} (${currentQuantity} → ${newQuantity})`);
+          }
+        } catch (inventoryError) {
+          logger.error(`Error restoring food inventory: ${inventoryError.message}`);
+        }
+      }
+      
+      if (order.drinkId) {
+        try {
+          const drink = await collections.drinks.findOne({ _id: new ObjectId(order.drinkId) });
+          if (drink) {
+            const currentQuantity = parseInt(drink.drinkQuantity) || 0;
+            const orderQuantity = parseInt(order.quantity) || 0;
+            const newQuantity = currentQuantity + orderQuantity;
+            
+            await collections.drinks.updateOne(
+              { _id: new ObjectId(order.drinkId) },
+              { $set: {
+                drinkQuantity: newQuantity.toString(),
+                updatedAt: new Date()
+              }}
+            );
+            
+            logger.info(`Restored drink inventory for cancelled order: ${drink.drinkName} (${currentQuantity} → ${newQuantity})`);
+          }
+        } catch (inventoryError) {
+          logger.error(`Error restoring drink inventory: ${inventoryError.message}`);
+        }
+      }
     }
     
     logger.info(`Order status updated: ${id} -> ${status} by ${req.user.email}`);
@@ -125,6 +231,59 @@ router.patch('/orders/:id/payment-status', verifyToken, async (req, res) => {
         success: false,
         error: "No changes made"
       });
+    }
+    
+    if (becomingPaid) {
+      if (order.foodId) {
+        try {
+          const food = await collections.foods.findOne({ _id: new ObjectId(order.foodId) });
+          
+          if (food) {
+            const currentQuantity = parseInt(food.foodQuantity) || 0;
+            const orderQuantity = parseInt(order.quantity) || 0;
+            const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+            
+            await collections.foods.updateOne(
+              { _id: new ObjectId(order.foodId) },
+              { $set: {
+                foodQuantity: newQuantity.toString(),
+                updatedAt: new Date(),
+                orderCount: (parseInt(food.orderCount) || 0) + 1
+              }}
+            );
+            
+            logger.info(`Updated food inventory for ${food.foodName}: ${currentQuantity} → ${newQuantity}`);
+          }
+        } catch (inventoryError) {
+          logger.error(`Error updating food inventory: ${inventoryError.message}`);
+        }
+      }
+      
+      // Update drink inventory
+      if (order.drinkId) {
+        try {
+          const drink = await collections.drinks.findOne({ _id: new ObjectId(order.drinkId) });
+          
+          if (drink) {
+            const currentQuantity = parseInt(drink.drinkQuantity) || 0;
+            const orderQuantity = parseInt(order.quantity) || 0;
+            const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+            
+            await collections.drinks.updateOne(
+              { _id: new ObjectId(order.drinkId) },
+              { $set: {
+                drinkQuantity: newQuantity.toString(),
+                updatedAt: new Date(),
+                orderCount: (parseInt(drink.orderCount) || 0) + 1
+              }}
+            );
+            
+            logger.info(`Updated drink inventory for ${drink.drinkName}: ${currentQuantity} → ${newQuantity}`);
+          }
+        } catch (inventoryError) {
+          logger.error(`Error updating drink inventory: ${inventoryError.message}`);
+        }
+      }
     }
 
     logger.info(`Payment status updated by admin for order ID: ${id}`);
@@ -284,6 +443,7 @@ router.get('/foods', verifyToken, checkAdmin, async (req, res) => {
 router.get('/stats', verifyToken, checkAdmin, async (req, res) => {
   try {
     const foodCount = await collections.foods.countDocuments();
+    const drinkCount = await collections.drinks.countDocuments();
     const orderCount = await collections.orders.countDocuments();
     const userCount = await collections.users.countDocuments();
     
@@ -294,17 +454,29 @@ router.get('/stats', verifyToken, checkAdmin, async (req, res) => {
       .toArray();
     
     const allOrders = await collections.orders.find().toArray();
+    
     const totalRevenue = allOrders.reduce((sum, order) => {
       return sum + (Number(order.totalPrice) || 0);
     }, 0);
+    
+    const foodSales = allOrders
+      .filter(order => order.foodId)
+      .reduce((sum, order) => sum + (Number(order.totalPrice) || 0), 0);
+      
+    const drinkSales = allOrders
+      .filter(order => order.drinkId)
+      .reduce((sum, order) => sum + (Number(order.totalPrice) || 0), 0);
     
     res.json({
       success: true,
       stats: {
         foodCount,
+        drinkCount,
         orderCount,
         userCount,
         totalRevenue,
+        foodSales, 
+        drinkSales,
         recentOrders
       }
     });
@@ -390,8 +562,7 @@ router.post('/setup-admin', async (req, res) => {
   try {
     const { email, secretKey } = req.body;
     
-    // Verify the secret key (should match your env variable)
-    const validSecretKey = process.env.ADMIN_SETUP_SECRET || 'tim-kitchen-super-secret-key';
+    const validSecretKey = process.env.ADMIN_SETUP_SECRET;
     
     if (secretKey !== validSecretKey) {
       return res.status(403).json({
@@ -495,8 +666,22 @@ router.post('/create-order', verifyToken, checkAdmin, async (req, res) => {
       updatedAt: new Date()
     };
     
-    // Modify required fields validation
-    const requiredFields = ['buyerName', 'foodId', 'foodName', 'foodPrice', 'quantity', 'phone', 'deliveryLocation', 'paymentStatus', 'paymentMethod', 'status'];
+    const isFood = !!orderData.foodId || !!orderData.foodName;
+    const isDrink = !!orderData.drinkId || !!orderData.drinkName;
+    
+    let requiredFields = ['buyerName', 'quantity', 'deliveryLocation', 'paymentStatus', 'paymentMethod', 'status'];
+    
+    if (isFood) {
+      requiredFields = [...requiredFields, 'foodName', 'foodPrice'];
+    } else if (isDrink) {
+      requiredFields = [...requiredFields, 'drinkName', 'drinkPrice'];
+    } else {
+      return res.status(400).json({
+        success: false,
+        message: 'Order must include either food or drink details'
+      });
+    }
+    
     const missingFields = requiredFields.filter(field => !orderData[field]);
     
     if (missingFields.length > 0) {
@@ -506,41 +691,72 @@ router.post('/create-order', verifyToken, checkAdmin, async (req, res) => {
       });
     }
     
-    // If email is not provided, use a placeholder
     if (!orderData.email) {
       orderData.email = 'guest@timskitchen.com';
       orderData.userEmail = 'guest@timskitchen.com';
     }
     
-    // If address is not provided and location is restaurant, use a default
     if (!orderData.fullAddress && orderData.deliveryLocation === 'restaurant') {
       orderData.fullAddress = 'Dining at restaurant';
     } else if (!orderData.fullAddress) {
       orderData.fullAddress = 'Address not provided';
     }
     
-    if (orderData.foodId && orderData.quantity && orderData.paymentStatus === 'paid') {
-      try {
-        const food = await collections.foods.findOne({ _id: new ObjectId(orderData.foodId) });
-        
-        if (food) {
-          const currentQuantity = parseInt(food.foodQuantity) || 0;
-          const orderQuantity = parseInt(orderData.quantity) || 0;
-          const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+
+    if (!orderData.totalPrice) {
+      const itemPrice = isFood ? parseFloat(orderData.foodPrice) : parseFloat(orderData.drinkPrice);
+      const quantity = parseInt(orderData.quantity);
+      orderData.totalPrice = (itemPrice * quantity).toString();
+    }
+    
+    // Update inventory if order is paid
+    if (orderData.paymentStatus === 'paid') {
+      if (isFood && orderData.foodId) {
+        try {
+          const food = await collections.foods.findOne({ _id: new ObjectId(orderData.foodId) });
           
-          await collections.foods.updateOne(
-            { _id: new ObjectId(orderData.foodId) },
-            { $set: {
-              foodQuantity: newQuantity.toString(),
-              updatedAt: new Date(),
-              orderCount: (parseInt(food.orderCount) || 0) + 1
-            }}
-          );
-          
-          logger.info(`Updated inventory for ${food.foodName}: ${currentQuantity} → ${newQuantity} after manual order`);
+          if (food) {
+            const currentQuantity = parseInt(food.foodQuantity) || 0;
+            const orderQuantity = parseInt(orderData.quantity) || 0;
+            const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+            
+            await collections.foods.updateOne(
+              { _id: new ObjectId(orderData.foodId) },
+              { $set: {
+                foodQuantity: newQuantity.toString(),
+                updatedAt: new Date(),
+                orderCount: (parseInt(food.orderCount) || 0) + 1
+              }}
+            );
+            
+            logger.info(`Updated inventory for ${food.foodName}: ${currentQuantity} → ${newQuantity} after manual order`);
+          }
+        } catch (inventoryError) {
+          logger.error(`Error updating inventory during manual order creation: ${inventoryError.message}`);
         }
-      } catch (inventoryError) {
-        logger.error(`Error updating inventory during manual order creation: ${inventoryError.message}`);
+      } else if (isDrink && orderData.drinkId) {
+        try {
+          const drink = await collections.drinks.findOne({ _id: new ObjectId(orderData.drinkId) });
+          
+          if (drink) {
+            const currentQuantity = parseInt(drink.drinkQuantity) || 0;
+            const orderQuantity = parseInt(orderData.quantity) || 0;
+            const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+            
+            await collections.drinks.updateOne(
+              { _id: new ObjectId(orderData.drinkId) },
+              { $set: {
+                drinkQuantity: newQuantity.toString(),
+                updatedAt: new Date(),
+                orderCount: (parseInt(drink.orderCount) || 0) + 1
+              }}
+            );
+            
+            logger.info(`Updated inventory for ${drink.drinkName}: ${currentQuantity} → ${newQuantity} after manual order`);
+          }
+        } catch (inventoryError) {
+          logger.error(`Error updating inventory during manual order creation: ${inventoryError.message}`);
+        }
       }
     }
     

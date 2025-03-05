@@ -109,7 +109,6 @@ async function updateInventory(item) {
  */
 router.post('/purchase', verifyToken, async (req, res) => {
   try {
-    // Generate a unique order reference based on item type
     const itemType = req.body.foodId ? 'food' : req.body.drinkId ? 'drink' : 'item';
     const orderReference = generateOrderReference(itemType);
     
@@ -131,7 +130,6 @@ router.post('/purchase', verifyToken, async (req, res) => {
         await updateInventory(order);
       } catch (inventoryError) {
         logger.error(`Error updating inventory: ${inventoryError.message}`);
-        // Don't fail the order if inventory update has issues
       }
     }
     
@@ -154,7 +152,6 @@ router.post('/purchase', verifyToken, async (req, res) => {
  * For backward compatibility - redirects to unified purchase endpoint
  */
 router.post('/purchaseFood', verifyToken, (req, res) => {
-  // Redirect to unified purchase endpoint
   router.handle(req, res, '/purchase');
 });
 
@@ -162,7 +159,6 @@ router.post('/purchaseFood', verifyToken, (req, res) => {
  * For backward compatibility - redirects to unified purchase endpoint
  */
 router.post('/purchaseDrink', verifyToken, (req, res) => {
-  // Redirect to unified purchase endpoint
   router.handle(req, res, '/purchase');
 });
 
@@ -237,7 +233,6 @@ router.patch('/orders/:id/payment', verifyToken, async (req, res) => {
       logger.info(`Updated all orders in group ${order.orderGroupId} to paid and preparing status`);
     }
 
-    // Update inventory for newly paid orders
     if (becomingPaid) {
       try {
         if (order.orderGroupId) {
@@ -451,7 +446,6 @@ router.post('/bulk-order', async (req, res) => {
         transactionRef: transactionRef || null,
       };
       
-      // Add item-specific data based on type
       if (item.foodId || item.itemType === 'food') {
         orderData.foodId = item.foodId;
         orderData.foodName = item.foodName;
