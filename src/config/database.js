@@ -4,6 +4,7 @@ const logger = require('../utils/logger');
 let client = null;
 let db = null;
 const collections = {
+    drinks: null,
     foods: null,
     orders: null,
     users: null,
@@ -35,6 +36,7 @@ async function connectToDatabase() {
             client = new MongoClient(uri, options);
             await client.connect();
             db = client.db('timskitchen');
+            collections.drinks = db.collection('drinks');
             collections.foods = db.collection('foods');
             collections.orders = db.collection('orders');
             collections.users = db.collection('users');
@@ -55,6 +57,7 @@ async function closeDatabase() {
         await client.close();
         client = null;
         db = null;
+        collections.drinks = null;
         collections.foods = null;
         collections.orders = null;
         collections.users = null;

@@ -45,6 +45,9 @@ const uploadToSupabase = async (req, res, next) => {
     } else if (file.fieldname === 'foodImage') {
       folder = 'timskitchen';
       logger.info('Detected food image upload');
+    }else if (file.fieldname === 'drinkImage') {
+      folder = 'timskitchen';
+      logger.info('Detected food drink upload');
     }
     
     const filePath = `${folder}/${filename}`;
