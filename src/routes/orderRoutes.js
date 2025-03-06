@@ -430,7 +430,7 @@ router.post('/bulk-order', async (req, res) => {
         quantity: item.quantity,
         totalPrice: item.totalPrice,
         deliveryLocation,
-        deliveryFee: parseFloat(deliveryFee) / items.length,
+        deliveryFee: parseFloat(deliveryFee),
         fullAddress,
         buyerName,
         email,
