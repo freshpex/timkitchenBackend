@@ -1,6 +1,6 @@
 require('dotenv').config();
 const app = require('./src/app');
-const { connectToDatabase } = require('./src/config/database');
+const { connectToDatabase, closeDatabase } = require('./src/config/database');
 const logger = require('./src/utils/logger');
 
 const port = process.env.PORT || 5000;

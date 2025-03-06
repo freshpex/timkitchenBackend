@@ -56,17 +56,22 @@ async function connectToDatabase() {
 
 async function closeDatabase() {
     if (client) {
-        await client.close();
-        client = null;
-        db = null;
-        collections.drinks = null;
-        collections.foods = null;
-        collections.orders = null;
-        collections.users = null;
-        collections.staffActivity = null;
-        collections.rawMaterials = null;
-        collections.payments = null;
-        logger.info('Database connection closed');
+        try {
+            await client.close();
+            client = null;
+            db = null;
+            collections.drinks = null;
+            collections.foods = null;
+            collections.orders = null;
+            collections.users = null;
+            collections.staffActivity = null;
+            collections.rawMaterials = null;
+            collections.payments = null;
+            logger.info('Database connection closed');
+        } catch (error) {
+            logger.error('Error closing database connection:', error);
+            throw error;
+        }
     }
 }
 
