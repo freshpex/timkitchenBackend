@@ -94,21 +94,81 @@ router.patch('/orders/:id/status', verifyToken, checkAdmin, async (req, res) => 
     const { status } = req.body;
     
     if (!ObjectId.isValid(id)) {
+      const orderByRef = await collections.orders.findOne({ orderReference: id });
+      if (orderByRef) {
+        logger.info(`Found order by reference instead of ID: ${id}`);
+        return updateOrderStatus(orderByRef._id.toString(), status, req, res);
+      }
+      
       return res.status(400).json({
         success: false,
-        message: 'Invalid order ID format'
+        message: 'Invalid order ID format and no matching order reference found'
       });
     }
     
-    if (!status || !['pending', 'preparing', 'ready', 'delivered', 'cancelled'].includes(status)) {
-      return res.status(400).json({
+    return updateOrderStatus(id, status, req, res);
+    
+  } catch (error) {
+    logger.error(`Error updating order status: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error updating order status',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// Helper function for updating order status
+async function updateOrderStatus(id, status, req, res) {
+  if (!status || !['pending', 'preparing', 'ready', 'delivered', 'cancelled'].includes(status)) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid status value'
+    });
+  }
+  
+  try {
+    let order = null;
+    let lookupMethods = [];
+    
+    if (ObjectId.isValid(id)) {
+      lookupMethods.push('objectId');
+      order = await collections.orders.findOne({ _id: new ObjectId(id) });
+      if (order) {
+        logger.info(`Found order using direct ObjectId: ${id}`);
+      }
+    }
+    
+    if (!order) {
+      lookupMethods.push('reference');
+      order = await collections.orders.findOne({ orderReference: id });
+      if (order) {
+        logger.info(`Found order using reference: ${id}`);
+        id = order._id.toString();
+      }
+    }
+    
+    if (!order && ObjectId.isValid(id)) {
+      lookupMethods.push('stringId');
+      order = await collections.orders.findOne({ _id: id });
+      if (order) {
+        logger.info(`Found order using string ID: ${id}`);
+        id = order._id.toString();
+      }
+    }
+    
+    if (!order) {
+      logger.warn(`Order not found with ID: ${id}. Lookup methods tried: ${lookupMethods.join(', ')}`);
+      return res.status(404).json({
         success: false,
-        message: 'Invalid status value'
+        message: `Order not found with ID: ${id}. Tried: ${lookupMethods.join(', ')}`
       });
     }
+    
+    const updateId = typeof order._id === 'string' ? new ObjectId(order._id) : order._id;
     
     const result = await collections.orders.updateOne(
-      { _id: new ObjectId(id) },
+      { _id: updateId },
       { $set: { 
         status,
         updatedAt: new Date(),
@@ -117,16 +177,18 @@ router.patch('/orders/:id/status', verifyToken, checkAdmin, async (req, res) => 
     );
     
     if (result.matchedCount === 0) {
+      logger.error(`Update failed: No order matched ID ${id} during update operation`);
       return res.status(404).json({
         success: false,
-        message: 'Order not found'
+        message: 'Order not found during update operation'
       });
     }
     
-    const order = await collections.orders.findOne({ _id: new ObjectId(id) });
+    if (result.modifiedCount === 0) {
+      logger.info(`No changes made to order ${id} - status was already ${status}`);
+    }
     
     if (status === 'cancelled' && order && order.paymentStatus === 'paid' && order.status !== 'cancelled') {
-      // Restore inventory for food
       if (order.foodId) {
         try {
           const food = await collections.foods.findOne({ _id: new ObjectId(order.foodId) });
@@ -174,19 +236,311 @@ router.patch('/orders/:id/status', verifyToken, checkAdmin, async (req, res) => 
       }
     }
     
-    logger.info(`Order status updated: ${id} -> ${status} by ${req.user.email}`);
+    logger.info(`Order status updated: ${id} -> ${status} by ${req.user.email} (Matched: ${result.matchedCount}, Modified: ${result.modifiedCount})`);
     res.json({
       success: true,
       message: 'Order status updated successfully'
     });
   } catch (error) {
-    logger.error(`Error updating order status: ${error.message}`);
+    logger.error(`Error in updateOrderStatus: ${error.message}`);
     res.status(500).json({
       success: false,
-      message: 'Error updating order status'
+      message: 'Server error updating order status',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+}
+
+// Update payment status
+router.patch('/orders/:id/payment-status', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { paymentStatus } = req.body;
+    
+    if (!ObjectId.isValid(id)) {
+      const orderByRef = await collections.orders.findOne({ orderReference: id });
+      if (orderByRef) {
+        logger.info(`Found order by reference instead of ID: ${id}`);
+        return updatePaymentStatus(orderByRef._id.toString(), paymentStatus, req, res);
+      }
+      
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid order ID format and no matching order reference found'
+      });
+    }
+    
+    return updatePaymentStatus(id, paymentStatus, req, res);
+    
+  } catch (error) {
+    logger.error('Error updating payment status:', error);
+    res.status(500).json({
+      success: false,
+      error: "Error updating payment status"
     });
   }
 });
+
+// Helper function for updating payment status
+async function updatePaymentStatus(id, paymentStatus, req, res) {
+  try {
+    let order = null;
+    let lookupMethods = [];
+    
+    if (ObjectId.isValid(id)) {
+      lookupMethods.push('objectId');
+      order = await collections.orders.findOne({ _id: new ObjectId(id) });
+      if (order) {
+        logger.info(`Found order using direct ObjectId: ${id}`);
+      }
+    }
+    
+    if (!order) {
+      lookupMethods.push('reference');
+      order = await collections.orders.findOne({ orderReference: id });
+      if (order) {
+        logger.info(`Found order using reference: ${id}`);
+        id = order._id.toString();
+      }
+    }
+    
+    if (!order && ObjectId.isValid(id)) {
+      lookupMethods.push('stringId');
+      order = await collections.orders.findOne({ _id: id });
+      if (order) {
+        logger.info(`Found order using string ID: ${id}`);
+        id = order._id.toString();
+      }
+    }
+
+    if (!order) {
+      logger.warn(`Order not found with ID: ${id}. Lookup methods tried: ${lookupMethods.join(', ')}`);
+      return res.status(404).json({
+        success: false,
+        error: `Order not found with ID: ${id}. Tried: ${lookupMethods.join(', ')}`
+      });
+    }
+
+    const becomingPaid = order.paymentStatus !== 'paid' && paymentStatus === 'paid';
+
+    const updateData = { 
+      paymentStatus, 
+      paymentUpdatedAt: new Date(),
+      updatedBy: req.user.email,
+      updatedAt: new Date()
+    };
+    
+    if (becomingPaid && order.status === 'pending') {
+      updateData.status = 'preparing';
+      logger.info(`Order ${id} status automatically updated to "preparing" after payment marked as paid`);
+    }
+
+    const result = await collections.orders.updateOne(
+      { _id: new ObjectId(id) },
+      { $set: updateData }
+    );
+
+    if (result.modifiedCount === 0) {
+      return res.status(400).json({
+        success: false,
+        error: "No changes made"
+      });
+    }
+    
+    if (becomingPaid) {
+      if (order.foodId) {
+        try {
+          const food = await collections.foods.findOne({ _id: new ObjectId(order.foodId) });
+          
+          if (food) {
+            const currentQuantity = parseInt(food.foodQuantity) || 0;
+            const orderQuantity = parseInt(order.quantity) || 0;
+            const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+            
+            await collections.foods.updateOne(
+              { _id: new ObjectId(order.foodId) },
+              { $set: {
+                foodQuantity: newQuantity.toString(),
+                updatedAt: new Date(),
+                orderCount: (parseInt(food.orderCount) || 0) + 1
+              }}
+            );
+            
+            logger.info(`Updated food inventory for ${food.foodName}: ${currentQuantity} → ${newQuantity}`);
+          }
+        } catch (inventoryError) {
+          logger.error(`Error updating food inventory: ${inventoryError.message}`);
+        }
+      }
+      
+      // Update drink inventory
+      if (order.drinkId) {
+        try {
+          const drink = await collections.drinks.findOne({ _id: new ObjectId(order.drinkId) });
+          
+          if (drink) {
+            const currentQuantity = parseInt(drink.drinkQuantity) || 0;
+            const orderQuantity = parseInt(order.quantity) || 0;
+            const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+            
+            await collections.drinks.updateOne(
+              { _id: new ObjectId(order.drinkId) },
+              { $set: {
+                drinkQuantity: newQuantity.toString(),
+                updatedAt: new Date(),
+                orderCount: (parseInt(drink.orderCount) || 0) + 1
+              }}
+            );
+            
+            logger.info(`Updated drink inventory for ${drink.drinkName}: ${currentQuantity} → ${newQuantity}`);
+          }
+        } catch (inventoryError) {
+          logger.error(`Error updating drink inventory: ${inventoryError.message}`);
+        }
+      }
+    }
+
+    logger.info(`Payment status updated by admin for order ID: ${id}`);
+    res.json({
+      success: true,
+      message: "Payment status updated successfully",
+      statusUpdated: becomingPaid && order.status === 'pending'
+    });
+  } catch (error) {
+    logger.error(`Error in updatePaymentStatus: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      error: "Error updating payment status",
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+}
+
+// Delete order (admin only)
+router.delete('/orders/:id', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    logger.info(`Admin ${req.user.email} attempting to delete order with ID: ${id}`);
+    
+    if (ObjectId.isValid(id)) {
+      const order = await collections.orders.findOne({ _id: new ObjectId(id) });
+      
+      if (order) {
+        const result = await collections.orders.deleteOne({ _id: new ObjectId(id) });
+        
+        if (result.deletedCount === 0) {
+          logger.error(`Failed to delete order: ${id} (found but not deleted)`);
+          return res.status(500).json({
+            success: false,
+            message: 'Failed to delete order'
+          });
+        }
+        
+        if (order.orderGroupId) {
+          const groupResult = await collections.orders.deleteMany({ 
+            orderGroupId: order.orderGroupId,
+            _id: { $ne: new ObjectId(id) }
+          });
+          logger.info(`Deleted order group ${order.orderGroupId} - ${groupResult.deletedCount} additional items by admin ${req.user.email}`);
+        }
+        
+        logger.info(`Order ${id} deleted by admin ${req.user.email}`);
+        return res.json({
+          success: true,
+          message: 'Order deleted successfully'
+        });
+      }
+    }
+    
+    const orderByRef = await collections.orders.findOne({ orderReference: id });
+    if (orderByRef) {
+      const result = await collections.orders.deleteOne({ _id: orderByRef._id });
+      
+      if (result.deletedCount === 0) {
+        logger.error(`Failed to delete order by reference: ${id} (found but not deleted)`);
+        return res.status(500).json({
+          success: false,
+          message: 'Failed to delete order'
+        });
+      }
+      
+      logger.info(`Order deleted by reference number ${id} by admin ${req.user.email}`);
+      return res.json({
+        success: true,
+        message: 'Order deleted successfully'
+      });
+    }
+    
+    // Try by orderGroupId
+    const groupOrders = await collections.orders.find({ orderGroupId: id }).toArray();
+    if (groupOrders.length > 0) {
+      const result = await collections.orders.deleteMany({ orderGroupId: id });
+      
+      if (result.deletedCount === 0) {
+        logger.error(`Failed to delete order group: ${id} (found ${groupOrders.length} orders but none deleted)`);
+        return res.status(500).json({
+          success: false,
+          message: 'Failed to delete order group'
+        });
+      }
+      
+      logger.info(`Deleted ${result.deletedCount} orders from group ${id} by admin ${req.user.email}`);
+      return res.json({
+        success: true,
+        message: `Order group deleted successfully (${result.deletedCount} orders)`
+      });
+    }
+    
+    // If we got here, the order wasn't found by any method
+    logger.warn(`Order not found for deletion: ${id} by admin ${req.user.email}`);
+    return res.status(404).json({
+      success: false,
+      message: 'Order not found'
+    });
+    
+  } catch (error) {
+    logger.error(`Error deleting order ${req.params.id}: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error deleting order',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// Helper function for deleting orders
+async function deleteOrder(id, req, res) {
+  const order = await collections.orders.findOne({ _id: new ObjectId(id) });
+  
+  if (!order) {
+    return res.status(404).json({
+      success: false,
+      message: `Order not found with ID: ${id}`
+    });
+  }
+  
+  const result = await collections.orders.deleteOne({ _id: new ObjectId(id) });
+  
+  if (result.deletedCount === 0) {
+    return res.status(400).json({
+      success: false,
+      message: 'Failed to delete order'
+    });
+  }
+  
+  // If it was a group order, delete all items in the group
+  if (order.orderGroupId) {
+    await collections.orders.deleteMany({ orderGroupId: order.orderGroupId });
+    logger.info(`Deleted order group ${order.orderGroupId} by admin ${req.user.email}`);
+  }
+  
+  logger.info(`Order ${id} deleted by admin ${req.user.email}`);
+  
+  res.json({
+    success: true,
+    message: 'Order deleted successfully'
+  });
+}
 
 router.patch('/orders/:id/payment-status', verifyToken, async (req, res) => {
   try {
@@ -936,6 +1290,96 @@ router.get('/staff/:email/activity', verifyToken, async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Error fetching activity data'
+    });
+  }
+});
+
+// Confirm bank transfer payment
+router.post('/confirm-bank-transfer/:orderId', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { orderId } = req.params;
+    
+    if (!ObjectId.isValid(orderId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid order ID format'
+      });
+    }
+    
+    // Record the payment confirmation
+    await collections.payments.insertOne({
+      orderId,
+      confirmedBy: req.user.email,
+      method: 'bank_transfer',
+      status: 'confirmed',
+      amount: req.body.amount,
+      bankReference: req.body.bankReference,
+      notes: req.body.notes,
+      confirmedAt: new Date()
+    });
+    
+    // Update the order status
+    let orderFilter = { _id: new ObjectId(orderId) };
+    let order = await collections.orders.findOne(orderFilter);
+    
+    // If order not found by ID, try to find by group ID
+    if (!order) {
+      orderFilter = { orderGroupId: orderId };
+      const groupOrders = await collections.orders.find(orderFilter).toArray();
+      if (groupOrders.length > 0) {
+        order = groupOrders[0];
+      }
+    }
+    
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        message: 'Order not found'
+      });
+    }
+    
+    // Update all orders in the group if it's a group order
+    if (order.orderGroupId) {
+      await collections.orders.updateMany(
+        { orderGroupId: order.orderGroupId },
+        { 
+          $set: { 
+            paymentStatus: 'paid',
+            status: order.status === 'pending' ? 'preparing' : order.status,
+            paymentUpdatedAt: new Date(),
+            updatedAt: new Date(),
+            updatedBy: req.user.email
+          }
+        }
+      );
+      
+      logger.info(`Bank transfer payment confirmed for order group ${order.orderGroupId} by admin ${req.user.email}`);
+    } else {
+      await collections.orders.updateOne(
+        { _id: new ObjectId(orderId) },
+        { 
+          $set: { 
+            paymentStatus: 'paid',
+            status: order.status === 'pending' ? 'preparing' : order.status,
+            paymentUpdatedAt: new Date(),
+            updatedAt: new Date(),
+            updatedBy: req.user.email
+          }
+        }
+      );
+      
+      logger.info(`Bank transfer payment confirmed for order ${orderId} by admin ${req.user.email}`);
+    }
+    
+    res.json({
+      success: true,
+      message: 'Bank transfer payment confirmed successfully'
+    });
+  } catch (error) {
+    logger.error(`Error confirming bank transfer: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error confirming bank transfer payment'
     });
   }
 });
