@@ -643,4 +643,48 @@ router.get('/order/track', async (req, res) => {
   }
 });
 
+router.get('/orders/:id/status', async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        error: "Invalid order ID format"
+      });
+    }
+
+    let order = await collections.orders.findOne({ _id: new ObjectId(id) });
+    
+    if (!order) {
+      const orders = await collections.orders.find({ orderGroupId: id }).toArray();
+      if (orders.length > 0) {
+        order = orders[0];
+      }
+    }
+
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        error: "Order not found"
+      });
+    }
+
+    res.json({
+      success: true,
+      orderId: order._id,
+      orderReference: order.orderReference,
+      paymentStatus: order.paymentStatus,
+      orderStatus: order.status,
+      lastUpdated: order.updatedAt || order.createdAt
+    });
+  } catch (error) {
+    logger.error('Error checking order status:', error);
+    res.status(500).json({
+      success: false,
+      error: "Error checking order status"
+    });
+  }
+});
+
 module.exports = router;
