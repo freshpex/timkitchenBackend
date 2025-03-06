@@ -593,6 +593,152 @@ router.patch('/orders/:id/status', verifyToken, checkStaff, async (req, res) => 
   }
 });
 
+// Update order payment status (staff access)
+router.patch('/orders/:id/payment-status', verifyToken, checkStaff, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { paymentStatus } = req.body;
+    
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid order ID format'
+      });
+    }
+    
+    const order = await collections.orders.findOne({ _id: new ObjectId(id) });
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        message: 'Order not found'
+      });
+    }
+    
+    const updateFields = {
+      updatedAt: new Date(),
+      updatedBy: req.user.email
+    };
+    
+    const paymentStatusSequence = ['unpaid', 'processing', 'paid'];
+    
+    if (!['pending', 'paid', 'refunded', 'failed', 'processing'].includes(paymentStatus)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid payment status value'
+      });
+    }
+    
+    const oldPaymentStatus = order.paymentStatus || 'unpaid';
+    
+    const oldIndex = paymentStatusSequence.indexOf(oldPaymentStatus);
+    const newIndex = paymentStatusSequence.indexOf(paymentStatus);
+    
+    if (oldIndex > newIndex && oldPaymentStatus !== 'processing') {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot change payment status backward from '${oldPaymentStatus}' to '${paymentStatus}'`
+      });
+    }
+    
+    updateFields.paymentStatus = paymentStatus;
+    
+    if (paymentStatus === 'paid' && oldPaymentStatus !== 'paid') {
+      updateFields.status = order.status === 'pending' ? 'preparing' : order.status;
+    }
+    
+    await logStaffActivity(req, req.user, 'order_payment_updated', {
+      orderId: id,
+      oldPaymentStatus,
+      newPaymentStatus: paymentStatus,
+      orderDetails: {
+        reference: order.orderReference,
+        customer: order.buyerName,
+        items: order.foodName || order.drinkName,
+        total: order.totalPrice
+      }
+    });
+    
+    // Handle inventory updates for both food and drink
+    if (paymentStatus === 'paid' && oldPaymentStatus !== 'paid') {
+      if (order.foodId) {
+        try {
+          const food = await collections.foods.findOne({ _id: new ObjectId(order.foodId) });
+          
+          if (food) {
+            const currentQuantity = parseInt(food.foodQuantity) || 0;
+            const orderQuantity = parseInt(order.quantity) || 0;
+            const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+            
+            await collections.foods.updateOne(
+              { _id: new ObjectId(order.foodId) },
+              { $set: {
+                foodQuantity: newQuantity.toString(),
+                updatedAt: new Date(),
+                orderCount: (parseInt(food.orderCount) || 0) + 1
+              }}
+            );
+            
+            logger.info(`Updated food inventory for ${food.foodName}: ${currentQuantity} → ${newQuantity}`);
+          }
+        } catch (inventoryError) {
+          logger.error(`Error updating food inventory: ${inventoryError.message}`);
+        }
+      }
+      
+      if (order.drinkId) {
+        try {
+          const drink = await collections.drinks.findOne({ _id: new ObjectId(order.drinkId) });
+          
+          if (drink) {
+            const currentQuantity = parseInt(drink.drinkQuantity) || 0;
+            const orderQuantity = parseInt(order.quantity) || 0;
+            const newQuantity = Math.max(0, currentQuantity - orderQuantity);
+            
+            await collections.drinks.updateOne(
+              { _id: new ObjectId(order.drinkId) },
+              { $set: {
+                drinkQuantity: newQuantity.toString(),
+                updatedAt: new Date(),
+                orderCount: (parseInt(drink.orderCount) || 0) + 1
+              }}
+            );
+            
+            logger.info(`Updated drink inventory for ${drink.drinkName}: ${currentQuantity} → ${newQuantity}`);
+          }
+        } catch (inventoryError) {
+          logger.error(`Error updating drink inventory: ${inventoryError.message}`);
+        }
+      }
+    }
+    
+    const result = await collections.orders.updateOne(
+      { _id: new ObjectId(id) },
+      { $set: updateFields }
+    );
+    
+    if (result.matchedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Order not found'
+      });
+    }
+    
+    logger.info(`Payment status updated by staff: ${id} -> ${paymentStatus} by ${req.user.email} (${req.user.role})`);
+    res.json({
+      success: true,
+      message: 'Payment status updated successfully',
+      updates: updateFields
+    });
+  } catch (error) {
+    logger.error(`Error updating payment status: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error updating payment status',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
 // Create order (staff access)
 router.post('/create-order', verifyToken, checkStaff, async (req, res) => {
   try {

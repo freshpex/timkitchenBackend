@@ -9,7 +9,8 @@ const collections = {
     orders: null,
     users: null,
     staffActivity: null,
-    rawMaterials: null
+    rawMaterials: null,
+    payments: null
 };
 
 const options = {
@@ -42,6 +43,7 @@ async function connectToDatabase() {
             collections.users = db.collection('users');
             collections.staffActivity = db.collection('staffActivity'); 
             collections.rawMaterials = db.collection('rawMaterials');
+            collections.payments = db.collection('payments');
             logger.success('Connected to MongoDB!');
         }
 
@@ -63,6 +65,7 @@ async function closeDatabase() {
         collections.users = null;
         collections.staffActivity = null;
         collections.rawMaterials = null;
+        collections.payments = null;
         logger.info('Database connection closed');
     }
 }

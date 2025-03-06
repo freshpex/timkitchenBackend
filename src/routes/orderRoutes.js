@@ -643,6 +643,7 @@ router.get('/order/track', async (req, res) => {
   }
 });
 
+// Public route to check payment status (needed for payment verification in CustomPaymentModal)
 router.get('/orders/:id/status', async (req, res) => {
   try {
     const { id } = req.params;
