@@ -168,8 +168,8 @@ router.get('/topDrink/:id', verifyToken, async (req, res) => {
     }
 });
 
-// Add this new PATCH route for updating drink quantity
-router.patch('/drinks/:id', async (req, res) => {
+// updating food quantity and role check
+router.patch('/drinks/:id', verifyToken, async (req, res) => {
   try {
     const { id } = req.params;
     
@@ -191,15 +191,29 @@ router.patch('/drinks/:id', async (req, res) => {
       });
     }
 
+    // Get user role
+    const user = await collections.users.findOne({ email: req.user.email });
+    const isAdmin = user?.role === 'admin';
+    const quantityChange = parseInt(req.body.quantity);
+    
+    // Only admins can decrease quantity
+    if (quantityChange < 0 && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: "Only admin users can decrease inventory quantities"
+      });
+    }
+
     // Update the quantity
-    const newQuantity = Math.max(0, parseInt(drink.drinkQuantity || 0) + parseInt(req.body.quantity));
+    const newQuantity = Math.max(0, parseInt(drink.drinkQuantity || 0) + quantityChange);
     
     const result = await collections.drinks.updateOne(
       { _id: new ObjectId(id) },
       { $set: { 
         drinkQuantity: newQuantity.toString(),
         updatedAt: new Date(),
-        ...(req.body.quantity < 0 ? { orderCount: (drink.orderCount || 0) + 1 } : {})
+        updatedBy: req.user.email,
+        ...(quantityChange < 0 ? { orderCount: (drink.orderCount || 0) + 1 } : {})
       }}
     );
 
@@ -210,7 +224,18 @@ router.patch('/drinks/:id', async (req, res) => {
       });
     }
 
-    logger.info(`Drink quantity updated for ID: ${id}`);
+    if (user) {
+      const { logStaffActivity } = require('../middleware/checkRole');
+      await logStaffActivity(req, user, 'drink_quantity_updated', {
+        drinkId: id,
+        drinkName: drink.drinkName,
+        previousQuantity: drink.drinkQuantity,
+        newQuantity: newQuantity.toString(),
+        change: quantityChange
+      });
+    }
+
+    logger.info(`Drink quantity updated for ID: ${id} by ${req.user.email} (${user?.role || 'user'}). Change: ${quantityChange}`);
     res.json({
       success: true,
       newQuantity
