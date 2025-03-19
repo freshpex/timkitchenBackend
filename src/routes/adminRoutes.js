@@ -1219,4 +1219,123 @@ router.post('/confirm-bank-transfer/:orderId', verifyToken, checkAdmin, async (r
   }
 });
 
+// Reset all inventory quantities to zero
+router.patch('/reset-inventory', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { confirmationCode, secretKey } = req.body;
+    
+    // Verification checks
+    if (secretKey !== process.env.ADMIN_SETUP_SECRET) {
+      return res.status(403).json({
+        success: false,
+        message: 'Invalid secret key'
+      });
+    }
+    
+    if (confirmationCode !== 'RESET-INVENTORY-CONFIRM') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid confirmation code. This action requires the exact confirmation code.'
+      });
+    }
+    
+    // Update all food items
+    const foodResult = await collections.foods.updateMany(
+      {},
+      { $set: { foodQuantity: "0", updatedAt: new Date() }}
+    );
+    
+    // Update all drink items
+    const drinkResult = await collections.drinks.updateMany(
+      {},
+      { $set: { drinkQuantity: "0", updatedAt: new Date() }}
+    );
+    
+    logger.warn(`INVENTORY RESET: Admin ${req.user.email} reset all inventory quantities to zero. Foods: ${foodResult.modifiedCount}, Drinks: ${drinkResult.modifiedCount}`);
+    
+    res.json({
+      success: true,
+      message: `All inventory quantities reset to zero. Foods: ${foodResult.modifiedCount}, Drinks: ${drinkResult.modifiedCount}`,
+      foodsUpdated: foodResult.modifiedCount,
+      drinksUpdated: drinkResult.modifiedCount
+    });
+  } catch (error) {
+    logger.error(`Error resetting inventory: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error resetting inventory',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
+// Reset all sales data (order counts and sales figures)
+router.patch('/reset-sales-data', verifyToken, checkAdmin, async (req, res) => {
+  try {
+    const { confirmationCode, secretKey } = req.body;
+    
+    // Verification checks
+    if (secretKey !== process.env.ADMIN_SETUP_SECRET) {
+      return res.status(403).json({
+        success: false,
+        message: 'Invalid secret key'
+      });
+    }
+    
+    if (confirmationCode !== 'RESET-SALES-DATA-CONFIRM') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid confirmation code. This action requires the exact confirmation code.'
+      });
+    }
+    
+    // Reset order counts in foods
+    const foodResult = await collections.foods.updateMany(
+      {},
+      { $set: { orderCount: 0, updatedAt: new Date() }}
+    );
+    
+    // Reset order counts in drinks
+    const drinkResult = await collections.drinks.updateMany(
+      {},
+      { $set: { orderCount: 0, updatedAt: new Date() }}
+    );
+    
+    // Create backup of existing orders
+    const now = new Date();
+    const timestamp = `${now.getFullYear()}${(now.getMonth() + 1).toString().padStart(2, '0')}${now.getDate().toString().padStart(2, '0')}_${now.getHours().toString().padStart(2, '0')}${now.getMinutes().toString().padStart(2, '0')}`;
+    
+    const orders = await collections.orders.find().toArray();
+    if (collections.ordersBackup) {
+      await collections.ordersBackup.insertOne({
+        timestamp: now,
+        backupName: `sales_reset_${timestamp}`,
+        orders: orders,
+        resetBy: req.user.email
+      });
+    }
+    
+    // Reset all orders
+    const orderResult = await collections.orders.deleteMany({});
+    
+    logger.warn(`SALES DATA RESET: Admin ${req.user.email} reset all sales data. Foods updated: ${foodResult.modifiedCount}, Drinks updated: ${drinkResult.modifiedCount}, Orders deleted: ${orderResult.deletedCount}`);
+    
+    res.json({
+      success: true,
+      message: 'All sales data reset successfully',
+      foodsUpdated: foodResult.modifiedCount,
+      drinksUpdated: drinkResult.modifiedCount,
+      ordersDeleted: orderResult.deletedCount,
+      backupCreated: timestamp
+    });
+  } catch (error) {
+    logger.error(`Error resetting sales data: ${error.message}`);
+    res.status(500).json({
+      success: false,
+      message: 'Error resetting sales data',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
+  }
+});
+
 module.exports = router;

@@ -98,25 +98,45 @@ router.get('/daily-sales', verifyToken, checkAdmin, async (req, res) => {
 router.get('/inventory', verifyToken, checkAdmin, async (req, res) => {
   try {
     const foods = await collections.foods.find().toArray();
+    const drinks = await collections.drinks.find().toArray();
     
-    const inventory = foods.map(food => ({
+    const foodInventory = foods.map(food => ({
       _id: food._id,
-      foodName: food.foodName,
-      foodCategory: food.foodCategory || 'Uncategorized',
-      foodQuantity: food.foodQuantity || '0',
+      itemName: food.foodName,
+      itemCategory: food.foodCategory || 'Uncategorized',
+      quantity: food.foodQuantity || '0',
       price: parseFloat(food.foodPrice) || 0,
       orderCount: food.orderCount || 0,
       stockStatus: parseInt(food.foodQuantity) <= 5 ? 'low' : 'normal',
-      lastUpdated: food.updatedAt || food.createdAt
+      lastUpdated: food.updatedAt || food.createdAt,
+      type: 'food'
     }));
+    
+    const drinkInventory = drinks.map(drink => ({
+      _id: drink._id,
+      itemName: drink.drinkName,
+      itemCategory: drink.drinkCategory || 'Beverages',
+      quantity: drink.drinkQuantity || '0',
+      price: parseFloat(drink.drinkPrice) || 0,
+      orderCount: drink.orderCount || 0,
+      stockStatus: parseInt(drink.drinkQuantity) <= 5 ? 'low' : 'normal',
+      lastUpdated: drink.updatedAt || drink.createdAt,
+      type: 'drink'
+    }));
+    
+    const combinedInventory = [...foodInventory, ...drinkInventory];
     
     res.json({
       success: true,
-      foods: inventory,
+      foods: foodInventory,
+      drinks: drinkInventory,
+      inventory: combinedInventory,
       summary: {
-        totalItems: inventory.length,
-        lowStockItems: inventory.filter(item => parseInt(item.foodQuantity) <= 5).length,
-        outOfStockItems: inventory.filter(item => parseInt(item.foodQuantity) <= 0).length
+        totalItems: combinedInventory.length,
+        foodItems: foodInventory.length,
+        drinkItems: drinkInventory.length,
+        lowStockItems: combinedInventory.filter(item => parseInt(item.quantity) <= 5).length,
+        outOfStockItems: combinedInventory.filter(item => parseInt(item.quantity) <= 0).length
       }
     });
   } catch (error) {
@@ -520,31 +540,56 @@ router.get('/item-sales', verifyToken, checkAdmin, async (req, res) => {
       },
       paymentStatus: 'paid'
     }).toArray();
-    ``
+    
     const itemSales = {};
     
     orders.forEach(order => {
-      const foodId = order.foodId;
-      const foodName = order.foodName || 'Unknown Item';
-      
-      if (!foodId) return;
-      
-      const key = `${foodId}:${foodName}`;
-      
-      if (!itemSales[key]) {
-        itemSales[key] = {
-          foodId,
-          foodName,
-          totalQuantity: 0,
-          totalRevenue: 0,
-          unitPrice: parseFloat(order.foodPrice) || 0,
-          orderCount: 0
-        };
+      // Process food orders
+      if (order.foodId) {
+        const foodId = order.foodId;
+        const foodName = order.foodName || 'Unknown Food';
+        
+        const key = `food:${foodId}:${foodName}`;
+        
+        if (!itemSales[key]) {
+          itemSales[key] = {
+            itemId: foodId,
+            itemName: foodName,
+            itemType: 'food',
+            totalQuantity: 0,
+            totalRevenue: 0,
+            unitPrice: parseFloat(order.foodPrice) || 0,
+            orderCount: 0
+          };
+        }
+        
+        itemSales[key].totalQuantity += parseInt(order.quantity) || 0;
+        itemSales[key].totalRevenue += parseFloat(order.totalPrice) || 0;
+        itemSales[key].orderCount += 1;
       }
       
-      itemSales[key].totalQuantity += parseInt(order.quantity) || 0;
-      itemSales[key].totalRevenue += parseFloat(order.totalPrice) || 0;
-      itemSales[key].orderCount += 1;
+      if (order.drinkId) {
+        const drinkId = order.drinkId;
+        const drinkName = order.drinkName || 'Unknown Drink';
+        
+        const key = `drink:${drinkId}:${drinkName}`;
+        
+        if (!itemSales[key]) {
+          itemSales[key] = {
+            itemId: drinkId,
+            itemName: drinkName,
+            itemType: 'drink',
+            totalQuantity: 0,
+            totalRevenue: 0,
+            unitPrice: parseFloat(order.drinkPrice) || 0,
+            orderCount: 0
+          };
+        }
+        
+        itemSales[key].totalQuantity += parseInt(order.quantity) || 0;
+        itemSales[key].totalRevenue += parseFloat(order.totalPrice) || 0;
+        itemSales[key].orderCount += 1;
+      }
     });
     
     // Convert to array and sort by revenue (highest first)
@@ -570,7 +615,9 @@ router.get('/item-sales', verifyToken, checkAdmin, async (req, res) => {
       summary: {
         totalRevenue: parseFloat(totalRevenue).toFixed(2),
         totalItems,
-        orderCount: orders.length
+        orderCount: orders.length,
+        foodItems: itemSalesArray.filter(item => item.itemType === 'food').length,
+        drinkItems: itemSalesArray.filter(item => item.itemType === 'drink').length
       }
     });
   } catch (error) {
@@ -616,21 +663,44 @@ router.get('/sales-summary', verifyToken, checkAdmin, async (req, res) => {
     orders.forEach(order => {
       const date = new Date(order.createdAt);
       const quantity = parseInt(order.quantity) || 1;
-      const unitPrice = parseFloat(order.foodPrice) || 0;
-      const totalPrice = parseFloat(order.totalPrice) || 0;
       
-      itemSummary.push({
-        foodId: order.foodId,
-        foodName: order.foodName,
-        date: date.toISOString().split('T')[0],
-        quantity,
-        unitPrice,
-        totalPrice,
-        customerName: order.buyerName || 'Anonymous',
-        orderReference: order.orderReference
-      });
+      if (order.foodId) {
+        const unitPrice = parseFloat(order.foodPrice) || 0;
+        const totalPrice = parseFloat(order.totalPrice) || 0;
+        
+        itemSummary.push({
+          itemId: order.foodId,
+          itemName: order.foodName,
+          itemType: 'food',
+          date: date.toISOString().split('T')[0],
+          quantity,
+          unitPrice,
+          totalPrice,
+          customerName: order.buyerName || 'Anonymous',
+          orderReference: order.orderReference
+        });
+        
+        totalAmount += totalPrice;
+      }
       
-      totalAmount += totalPrice;
+      if (order.drinkId) {
+        const unitPrice = parseFloat(order.drinkPrice) || 0;
+        const totalPrice = parseFloat(order.totalPrice) || 0;
+        
+        itemSummary.push({
+          itemId: order.drinkId,
+          itemName: order.drinkName,
+          itemType: 'drink',
+          date: date.toISOString().split('T')[0],
+          quantity,
+          unitPrice,
+          totalPrice,
+          customerName: order.buyerName || 'Anonymous',
+          orderReference: order.orderReference
+        });
+        
+        totalAmount += totalPrice;
+      }
     });
     
     itemSummary.sort((a, b) => new Date(b.date) - new Date(a.date));
@@ -642,6 +712,11 @@ router.get('/sales-summary', verifyToken, checkAdmin, async (req, res) => {
       dateRange: {
         start: startDateObj.toISOString(),
         end: endDateObj.toISOString()
+      },
+      summary: {
+        foodItems: itemSummary.filter(item => item.itemType === 'food').length,
+        drinkItems: itemSummary.filter(item => item.itemType === 'drink').length,
+        totalItems: itemSummary.length
       }
     });
   } catch (error) {
