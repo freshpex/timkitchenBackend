@@ -20,21 +20,39 @@ const options = {
         deprecationErrors: true,
     },
     maxPoolSize: 10,
-    serverSelectionTimeoutMS: 5000,
+    serverSelectionTimeoutMS: 10000,  // Increased from 5000ms
     socketTimeoutMS: 45000,
+    retryWrites: true,
+    retryReads: true,
+    w: 'majority',
+    useUnifiedTopology: true,
+    useNewUrlParser: true  // For compatibility
 };
 
 // connection function to handle serverless environment
 async function connectToDatabase() {
     try {
-        if (!process.env.DB_USER || !process.env.DB_PASS) {
-            throw new Error('Database credentials not configured');
+        // Use the complete MONGODB_URI from environment variables if available
+        const uri = process.env.MONGODB_URI || `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.uamkr.mongodb.net/?retryWrites=true&w=majority`;
+        
+        if (!uri) {
+            throw new Error('Database connection string not configured');
         }
 
-        const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.uamkr.mongodb.net/?retryWrites=true&w=majority`;
+        logger.info(`Attempting to connect to MongoDB... (timeout: ${options.serverSelectionTimeoutMS}ms)`);
         
         if (!client) {
-            client = new MongoClient(uri, options);
+            // Add SSL and improved timeout settings
+            const enhancedOptions = {
+                ...options,
+                ssl: true,
+                tls: true,
+                tlsAllowInvalidCertificates: false,
+                serverSelectionTimeoutMS: 10000, // Increase timeout to 10 seconds
+                connectTimeoutMS: 30000 // 30 seconds connection timeout
+            };
+            
+            client = new MongoClient(uri, enhancedOptions);
             await client.connect();
             db = client.db('timskitchen');
             collections.drinks = db.collection('drinks');

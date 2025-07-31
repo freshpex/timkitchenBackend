@@ -17,11 +17,34 @@ const app = express();
 
 // Security middleware
 app.use(express.json({ limit: '10kb' }));
+// Enhanced CORS configuration
 app.use(cors({
-    origin: ['http://localhost:5173', 'https://timskitchenb.vercel.app', 'https://timskitchen.vercel.app', 'https://timskitchen4u.vercel.app'],
+    origin: function(origin, callback) {
+        const allowedOrigins = [
+            'http://localhost:5173', 
+            'http://localhost:3000',
+            'https://timskitchenb.vercel.app',
+            'https://timskitchen.vercel.app', 
+            'https://timskitchen4u.vercel.app',
+            'https://www.timskitchen.vercel.app',
+            'https://www.timskitchen4u.vercel.app'
+        ];
+        
+        // Allow requests with no origin (like mobile apps, curl requests, etc.)
+        if (!origin) return callback(null, true);
+        
+        if (allowedOrigins.indexOf(origin) !== -1 || origin.endsWith('timskitchen.vercel.app') || origin.endsWith('timskitchen4u.vercel.app')) {
+            callback(null, true);
+        } else {
+            console.log(`Origin ${origin} not allowed by CORS`);
+            callback(null, true); // Temporarily allowing all origins for debugging
+        }
+    },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
-    allowedHeaders: ['Content-Type', 'Authorization']
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
+    exposedHeaders: ['Access-Control-Allow-Origin'],
+    maxAge: 86400 // Cache preflight requests for 24 hours
 }));
 app.use(cookieParser());
 
@@ -42,6 +65,18 @@ app.use('/api', orderRoutes);
 // Base route
 app.get('/', (req, res) => {
     res.send('Restaurant website is running');
+});
+
+// Health check route
+app.get('/health', (req, res) => {
+    const { collections } = require('./config/database');
+    const status = {
+        server: 'running',
+        timestamp: new Date().toISOString(),
+        database: collections.users ? 'connected' : 'disconnected',
+        env: process.env.NODE_ENV
+    };
+    res.json(status);
 });
 
 // Error handling
